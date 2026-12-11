@@ -1,0 +1,10 @@
+﻿bin/
+obj/
+*.dll
+*.exe
+*.obj
+*.lib
+*.exp
+*.pdb
+*.log
+*.ini
