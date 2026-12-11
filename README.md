@@ -21,3 +21,8 @@ and Vanguard doesn't patch any game function we call. v5.4 dropped the CTF End h
 Vanguard replaces that entry after us and calls the game's End directly, so it never ran.
 
 More notes in `docs/`.
+
+## Release
+
+`release/dbghelp.dll` = v5.4, MD5 `EB206294B752EE43C8E180A8EE8EA80E`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
+The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
