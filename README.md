@@ -24,5 +24,5 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v5.4, MD5 `EB206294B752EE43C8E180A8EE8EA80E`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
+`release/dbghelp.dll` = v5.5 (v5.4 + uniques give no zerk, see docs/unique_zerk.md), MD5 `4893520D3F893AA8B7E16856B795EF7E`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
