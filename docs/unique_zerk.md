@@ -1,4 +1,4 @@
-# GameServer DLL v5.5: uniques give no zerk
+# GameServer DLL v5.6: uniques give no zerk (always on)
 
 **What it does:** a unique (Rarity 3, and Rarity 8 "unique 2") no longer fills the zerk gauge of the player who
 kills it. That player also gets nothing to share with the party. Normal monsters, champions and giants give zerk as
@@ -12,31 +12,24 @@ the rarity table first; if anything differs it logs "NOT installed" and changes 
 
 ## Files
 
-- `C:\Users\Administrator\Desktop\Power Client\_RE\proposed\gs_unique_zerk\dbghelp.dll`: v5.5, MD5 `4893520D3F893AA8B7E16856B795EF7E`.
+- `C:\Users\Administrator\Desktop\Power Client\_RE\proposed\gs_unique_zerk\dbghelp.dll`: v5.6, MD5 `ABF82AB50E916A977F64743CF869E396`.
 - Source: `C:\Users\Administrator\Desktop\Power Client\GameServerSilkDLL\src\UniqueZerk.cpp` (new) and
-  `GsSilk.cpp` (4 lines added).
+  `GsSilk.cpp` (2 lines added: include + install call).
 - Test: `C:\Users\Administrator\Desktop\Power Client\GameServerSilkDLL\test\zerktest.cpp` / `zt.bat`. It copies the
-  real exe image into a test process and checks the patch, the live switch off and the live switch back on.
+  real exe image into a test process and checks the patch is on at load and stays on after the ini is re-read
+  (even with an old `no_zerk=0` line).
   Result: ALL OK.
 
 ## Install
 
-The GameServers run an older DLL (MD5 CBC7E89C...). v5.5 = v5.4 (staged, not installed yet) plus this switch.
+The GameServers run an older DLL (MD5 CBC7E89C...). v5.6 = v5.4 (staged, not installed yet) plus this change. There is no ini setting: it is always on.
 
 1. Stop GS1-GS4.
 2. Copy `dbghelp.dll` next to `SR_GameServer.exe` in GS1-GS4. Keep the old one as `dbghelp_old.dll` if you like.
-3. Optional, in each `GS_silk.ini` (default is on when the key is missing):
-
-   ```ini
-   [unique]
-   no_zerk=1
-   ```
-
-   Set `no_zerk=0` to give uniques their full zerk back. The DLL reads this live within 5 s; no restart needed.
-4. Start the GameServers. Each `GS_silk.log` should show:
+3. Start the GameServers. Each `GS_silk.log` should show:
    `Unique zerk: uniques (rarity 3/8) give NO zerk on the last hit`.
-5. Test: kill a unique with an empty zerk gauge; the gauge stays empty. Kill normal mobs; zerk still fills.
+4. Test: kill a unique with an empty zerk gauge; the gauge stays empty. Kill normal mobs; zerk still fills.
 
 ## Undo
 
-Set `no_zerk=0`, or put the old `dbghelp.dll` back.
+Put the old `dbghelp.dll` back and restart that GameServer (no ini switch any more).

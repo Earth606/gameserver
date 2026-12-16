@@ -1,6 +1,6 @@
 // Unique zerk switch test: copies the real SR_GameServer.exe sections to their addresses (image base 0x480000)
 // inside a big zeroed array of this exe (linked at 0x400000), loads zerktest\dbghelp.dll with its own ini, and checks
-// that 0x494017 is patched (no_zerk=1), restored live (no_zerk=0) and patched again. Nothing from the copy runs.
+// that 0x494017 is patched at load and stays patched: an old no_zerk=0 line in the ini is ignored. Nothing from the copy runs.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,15 +47,13 @@ int main()
     CopyFileA("..\\bin\\dbghelp.dll", "zerktest\\dbghelp.dll", FALSE);
     char ini[MAX_PATH]; GetFullPathNameA("zerktest\\GS_silk.ini", MAX_PATH, ini, nullptr);
     DeleteFileA("zerktest\\GS_silk.log");
-    WriteIni(ini, 1);
+    WriteIni(ini, 0);
     HMODULE h = LoadLibraryA("zerktest\\dbghelp.dll");
     if (!h) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
     int fails = 0;
-    const char* a = State(); printf("after load, no_zerk=1: %s\n", a); fails += strncmp(a, "PATCHED", 7) != 0;
+    const char* a = State(); printf("after load (ini no_zerk=0): %s\n", a); fails += strncmp(a, "PATCHED", 7) != 0;
     Sleep(1500); WriteIni(ini, 0); Sleep(7000);
-    a = State(); printf("live no_zerk=0:        %s\n", a); fails += strncmp(a, "original", 8) != 0;
-    Sleep(1500); WriteIni(ini, 1); Sleep(7000);
-    a = State(); printf("live no_zerk=1:        %s\n", a); fails += strncmp(a, "PATCHED", 7) != 0;
+    a = State(); printf("after ini re-read:          %s\n", a); fails += strncmp(a, "PATCHED", 7) != 0;
     const BYTE* r = (const BYTE*)0x49401B;
     printf("rest of the branch untouched: %s\n", (r[0] == 0xC7 && r[7] == 0xBF) ? "yes" : "NO");
     printf("%s\n", fails ? "FAILED" : "ALL OK");

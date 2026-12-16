@@ -201,7 +201,6 @@ static void ArenaLoadSettings(const char* ini, bool first);   // ArenaRejoin.cpp
 static void ArenaFlushTeams();                                 // ArenaRejoin.cpp (CTF team -> SQL)
 static void UniqueLoadSettings(const char* ini, bool first);  // UniqueNotice.cpp ([unique] hide_notice=)
 static void UniqueReload();                                    // UniqueNotice.cpp (list from SQL)
-static void ZerkLoadSettings(const char* ini, bool first);    // UniqueZerk.cpp ([unique] no_zerk=)
 
 // Reads GS_silk.ini. A missing key keeps the current value, so a half-saved file can't flip anything.
 // Returns false (and changes nothing) when the file can't be read.
@@ -233,7 +232,6 @@ static bool LoadSettings(bool first)
     g_iniTime = fa.ftLastWriteTime; g_iniSeen = true;
     ArenaLoadSettings(g_ini, first);
     UniqueLoadSettings(g_ini, first);
-    ZerkLoadSettings(g_ini, first);
 
     Log("%s: enabled=%ld mall=%ld each=%ld conn=%s%s", first ? "Settings" : "Settings reloaded", enabled, mall, each,
         g_conn[0] ? (first ? "set" : (connChanged ? "changed" : "unchanged")) : "MISSING",
@@ -500,7 +498,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         if (slash) slash[1] = 0;
         _snprintf_s(g_ini, _TRUNCATE, "%sGS_silk.ini", g_dir);
 
-        Log("GsSilk v5.5 loaded into %s", GetCommandLineA());
+        Log("GsSilk v5.6 loaded into %s", GetCommandLineA());
         if (!LoadSettings(true)) { Log("NOT hooked: no GS_silk.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first
         // device-4 price check (never inside DllMain).
