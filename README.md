@@ -26,3 +26,7 @@ More notes in `docs/`.
 
 `release/dbghelp.dll` = v5.6 (v5.4 + uniques always give no zerk, no ini setting, see docs/unique_zerk.md), MD5 `ABF82AB50E916A977F64743CF869E396`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
+
+## DungeonSight add-on (separate DLL)
+
+`dungeon_sight/` = a separate small `dbghelp.dll` that only gives open dungeons (C9 arena, region -32733) whole-map sight like West_China (0x8001). It loads the existing GsSilk DLL renamed `dbghelp_gssilk.dll`, so GsSilk itself is not changed. Explanation, install and tests: `dungeon_sight/README.md`.

@@ -1,0 +1,17 @@
+DungeonSight add-on (dbghelp.dll, v1) - fixes monsters/players vanishing after one step in the C9 arena (region -32733).
+It ONLY patches 5 dungeon-sight checks in SR_GameServer.exe (in memory, the exe file is not changed).
+Your current GsSilk DLL keeps working unchanged: the add-on loads it under its new name.
+
+On each GameServer (GS1..GS8) - stop it first:
+  A) GS that already has our dbghelp.dll (GS1-GS4 now):
+     1. Rename its dbghelp.dll  ->  dbghelp_gssilk.dll     (do not change anything else; GS_silk.ini stays)
+     2. Copy this dbghelp.dll and DungeonSight.ini next to SR_GameServer.exe
+  B) GS without a dbghelp.dll (GS5-GS8 now):
+     Copy this dbghelp.dll and DungeonSight.ini next to SR_GameServer.exe
+Start the GS. DungeonSight.log (next to the exe) must show:
+  Dungeon sight: regions -32733 (0x8023) see whole dof blocks like 0x8001 (5 checks patched)
+  and on A) also: Loaded dbghelp_gssilk.dll (GsSilk, unchanged; see GS_silk.log)
+GS_silk.log must still show its usual "Hooked the price check ..." lines.
+
+Undo: stop the GS, delete dbghelp.dll + DungeonSight.ini, rename dbghelp_gssilk.dll back to dbghelp.dll (A) - done.
+Only GameServers that host region -32733 need it; on the others it changes nothing (other regions are untouched).
