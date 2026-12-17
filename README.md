@@ -1,7 +1,7 @@
 ﻿# GameServer DLL (dbghelp.dll proxy for SR_GameServer.exe)
 
 Loaded by SR_GameServer.exe as `dbghelp.dll` (calls forwarded to the system dbghelp, see `src/forwards.h`).
-Current version: **v5.8**.
+Current version: **v5.9**.
 
 | File | What it does |
 |---|---|
@@ -9,7 +9,7 @@ Current version: **v5.8**.
 | `src/ArenaRejoin.cpp` | CTF / Battle Arena team tables + Battle Arena rejoin (vtable hooks on Enter / CTF timer / BA End) |
 | `src/UniqueNotice.cpp` | Unique spawn/kill notice filter from `SILKROAD_R_EVENTS.dbo._x_UniqueNoNotice` |
 | `src/UniqueZerk.cpp` | Uniques (rarity 3/8) give no zerk on the last hit, always on (docs/unique_zerk.md) |
-| `src/DungeonSight.cpp` | Listed dungeon regions see whole dof blocks like 0x8001 (`[dungeon_sight] regions=`, docs/dungeon_sight.md) |
+| `src/DungeonSight.cpp` | Listed dungeon regions see whole dof blocks like 0x8001 (`[dungeon_sight] regions=`, range `cell=`, docs/dungeon_sight.md) |
 | `test/` | hooktest / loadtest helpers, zerktest (zt.bat), sighttest (st.bat), old-ini fallback (fb.bat) |
 
 Build: `build.bat` (VS 2022 Build Tools, x86) -> `bin\dbghelp.dll`.
@@ -26,7 +26,7 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v5.8 (v5.4 + uniques always give no zerk + dungeon sight, see docs/unique_zerk.md and docs/dungeon_sight.md), MD5 `FFC7C19FA764FC316A31CE3FEDFE7514`.
+`release/dbghelp.dll` = v5.9 (v5.4 + uniques always give no zerk + dungeon sight with `cell=` range, see docs/unique_zerk.md and docs/dungeon_sight.md), MD5 `93EF94D32E4A5CB8196C00987F0EF006`.
 `release/dbghelp.ini` = the ONE settings file, every key with comments (set `conn=` to your read-only SQL login; the real one is never in this repo).
 Copy both next to SR_GameServer.exe (GS1-GS4), remove the old `GS_silk.ini`, and restart. v5.8 reads `dbghelp.ini`; without it, it falls back to an old `GS_silk.ini` and logs `(old name: rename it to dbghelp.ini)`.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.

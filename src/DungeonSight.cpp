@@ -19,6 +19,16 @@
 // Each check `cmp word [reg+off], 0x8001` (or `cmp ax, 0x8001` in the setter) becomes a jump to a small stub that
 // compares with 0x8001 and then each listed region, and jumps back to the original jnz with ZF set if any matched.
 // Installed from DllMain, before the server loads its dungeons. Every site is checked byte for byte first.
+//
+// Sight range of every OTHER dungeon (v5.9): the grid cell size, 320 by default:
+//     [dungeon_sight]
+//     cell=320                  ; 100..100000. A player sees the 3x3 cells around them, so about cell .. 2 x cell.
+// The cell size is the double 320.0 at 0xDC1230, but that constant is shared with non-dungeon code (0x53C793,
+// 0x63D855, ...), so it is NOT changed. Instead the 5 grid instructions that read it (fld qword [0xDC1230] at
+// 0xC5E290 block centre, 0xC5F653 position -> cell, 0xC62859 / 0xC62A06 / 0xC62A40 grid build) are pointed at our own
+// double, and the two constants only the grid uses are rewritten: -320.0 at 0xE3B378 (cell count, read once at
+// 0xC626E5) and 160.0 at 0xE3B1B0 (half a cell for the cell centre, read once at 0xC5E29F). Height cells (3,200,000)
+// stay. Regions in regions= don't use the grid at all (whole dof), so cell= doesn't change them.
 
 #include <stdlib.h>   // strtol
 
@@ -93,8 +103,48 @@ static BYTE* SightBuildStub(BYTE* o, const SightSite& s, const WORD* regs, int n
     return o;
 }
 
+static const DWORD kCellConst  = 0x00DC1230;     // 320.0 (shared)
+static const DWORD kCellNeg    = 0x00E3B378;     // -320.0 (cell count only)
+static const DWORD kCellHalf   = 0x00E3B1B0;     // 160.0  (cell centre only)
+static const DWORD kCellLoads[5] = { 0x00C5E290, 0x00C5F653, 0x00C62859, 0x00C62A06, 0x00C62A40 };   // fld qword [kCellConst]
+static double g_cell = 320.0;                    // our cell size (the 5 loads point here when cell != 320)
+
+static bool PatchBytes(DWORD at, const void* src, size_t n)
+{
+    DWORD old;
+    if (!VirtualProtect((void*)at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy((void*)at, src, n);
+    VirtualProtect((void*)at, n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void*)at, n);
+    return true;
+}
+
+static void InstallSightCell()
+{
+    int cell = (int)GetPrivateProfileIntA("dungeon_sight", "cell", 320, g_ini);
+    if (cell == 320) { Log("Dungeon sight range: original (cell=320: about 320-640 units in dungeons)"); return; }
+    if (cell < 100 || cell > 100000) { Log("Dungeon sight range: ignored cell=%d (allowed 100..100000), stays 320", cell); return; }
+    for (DWORD a : kCellLoads) {
+        const BYTE* p = (const BYTE*)a;
+        if (p[0] != 0xDD || p[1] != 0x05 || *(const DWORD*)(p + 2) != kCellConst) {
+            Log("Dungeon sight range NOT changed: unexpected bytes at 0x%08X", a); return;
+        }
+    }
+    if (*(const double*)kCellConst != 320.0 || *(const double*)kCellNeg != -320.0 || *(const double*)kCellHalf != 160.0) {
+        Log("Dungeon sight range NOT changed: unexpected constants"); return;
+    }
+    g_cell = (double)cell;
+    double neg = -g_cell, half = g_cell / 2.0;
+    if (!PatchBytes(kCellNeg, &neg, 8) || !PatchBytes(kCellHalf, &half, 8)) { Log("Dungeon sight range: VirtualProtect failed"); return; }
+    DWORD to = (DWORD)&g_cell;
+    for (DWORD a : kCellLoads) PatchBytes(a + 2, &to, 4);
+    Log("Dungeon sight range: cell=%d (dungeons see about %d-%d units; 5 loads + 2 constants patched)", cell, cell, cell * 2);
+}
+
 static void InstallDungeonSight()
 {
+    InstallSightCell();                          // independent of regions=
+
     char raw[512];
     GetPrivateProfileStringA("dungeon_sight", "regions", "-32733", raw, sizeof(raw), g_ini);
     WORD regs[kSightMax];

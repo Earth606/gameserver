@@ -71,7 +71,7 @@ int main()
     DeleteFileA("sighttest\\GS_silk.log");
     FILE* ini = nullptr; fopen_s(&ini, "sighttest\\dbghelp.ini", "w");
     fprintf(ini, "[silk]\nenabled=0\n[sql]\nconn=DRIVER={ODBC Driver 17 for SQL Server};SERVER=127.0.0.1,1;UID=x;PWD=x;\n"
-                 "[unique]\nhide_notice=0\n[dungeon_sight]\nregions=-32733, 0x8030\n");
+                 "[unique]\nhide_notice=0\n[dungeon_sight]\nregions=-32733, 0x8030\ncell=640\n");
     fclose(ini);
     if (!LoadLibraryA("sighttest\\dbghelp.dll")) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
 
@@ -94,6 +94,15 @@ int main()
         }
         printf("\n");
     }
+    // cell=640: the 5 grid loads read 640.0 (not the shared 320.0), -640 and 320 in the grid-only constants
+    static const DWORD loads[] = { 0xC5E290, 0xC5F653, 0xC62859, 0xC62A06, 0xC62A40 };
+    for (DWORD a : loads) {
+        const BYTE* p = (const BYTE*)a; DWORD to = *(const DWORD*)(p + 2);
+        bool ok = p[0] == 0xDD && p[1] == 0x05 && to != 0xDC1230 && *(const double*)to == 640.0;
+        printf("cell load 0x%08lX -> 0x%08lX = %g %s\n", a, to, *(const double*)to, ok ? "ok" : "WRONG"); fails += !ok;
+    }
+    bool c = *(const double*)0xDC1230 == 320.0 && *(const double*)0xE3B378 == -640.0 && *(const double*)0xE3B1B0 == 320.0;
+    printf("shared 320.0 kept, -cell = %g, half = %g %s\n", *(const double*)0xE3B378, *(const double*)0xE3B1B0, c ? "ok" : "WRONG"); fails += !c;
     printf("%s\n", fails ? "FAILED" : "ALL OK");
     return fails;
 }

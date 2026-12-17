@@ -56,6 +56,8 @@ int main()
     a = State(); printf("after ini re-read:          %s\n", a); fails += strncmp(a, "PATCHED", 7) != 0;
     const BYTE* r = (const BYTE*)0x49401B;
     printf("rest of the branch untouched: %s\n", (r[0] == 0xC7 && r[7] == 0xBF) ? "yes" : "NO");
+    bool cellKept = *(const DWORD*)(0xC5F653 + 2) == 0xDC1230 && *(const double*)0xE3B378 == -320.0;   // no cell= -> unchanged
+    printf("sight cell unchanged without cell=: %s\n", cellKept ? "yes" : "NO"); fails += !cellKept;
     printf("%s\n", fails ? "FAILED" : "ALL OK");
     return fails;
 }
