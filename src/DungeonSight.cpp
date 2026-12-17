@@ -12,7 +12,7 @@
 //     clears the grid, and four functions (block count 0xC5B900, block centre 0xC5E210, position -> block 0xC5F600,
 //     neighbours 0xC60830) use whole dof blocks (each placed .bsr) and their links instead.
 //
-// This module makes those five 0x8001 checks also accept the regions listed in GS_silk.ini:
+// This module makes those five 0x8001 checks also accept the regions listed in dbghelp.ini:
 //     [dungeon_sight]
 //     regions=-32733            ; comma list of dungeon region ids (signed or 0x8023). Empty = off.
 // Default when the key is missing: -32733 (C9 Arena Stage, whose dof is one block = the whole arena in sight).

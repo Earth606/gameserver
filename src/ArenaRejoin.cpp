@@ -32,7 +32,7 @@
 //     Vanguard's GameServer.dll replaces that entry after us and calls 0x7DD6F0 directly, so it never ran.
 //     The SQL side (_GameServerOnFlagWorldFinish) empties _x_CtfTeam.
 //   - Every call into the game is inside __try: a fault skips that player (logged), never the server.
-// Settings (GS_silk.ini, live): [rejoin] ctf=1 (0 = off; the hooks stay, they just do nothing).
+// Settings (dbghelp.ini, live): [rejoin] ctf=1 (0 = off; the hooks stay, they just do nothing).
 
 static volatile LONG g_ctfFix = 1;
 

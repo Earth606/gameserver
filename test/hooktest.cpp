@@ -1,5 +1,5 @@
 // Fake SR_GameServer layout in a test process: price-check head at 0x75C360, player vtable 0xDD5ADC.
-// Loads hooktest\dbghelp.dll (with hooktest\GS_silk.ini) and times calls through the hook.
+// Loads hooktest\dbghelp.dll (with hooktest\dbghelp.ini) and times calls through the hook.
 // SQL in the test ini points at a closed port, so this checks: no stall when SQL is dead,
 // non-device-4 items skipped, live ini reload, enabled=0.
 #include <windows.h>
@@ -107,7 +107,7 @@ int main()
     *(int*)(player + 0x24BC) = 777;
 
     g_realSql = __argc > 1 && strcmp(__argv[1], "realsql") == 0;
-    WriteIni("hooktest\\GS_silk.ini", 1, 1);
+    WriteIni("hooktest\\dbghelp.ini", 1, 1);
     DeleteFileA("hooktest\\GS_silk.log");
     HMODULE h = LoadLibraryA("hooktest\\dbghelp.dll");
     if (!h) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
@@ -123,8 +123,8 @@ int main()
         double t2 = CallMall(player);
         printf("Item Mall open: %.3f ms -> sent opcode %04lX x%lu, %lu bytes, value %lu\n",
                t2, g_opcode, g_sent, g_payloadLen, g_payload);
-        WriteIni("hooktest\\GS_silk.ini", 1, 1);
-        WritePrivateProfileStringA("silk", "mall", "0", "hooktest\\GS_silk.ini");
+        WriteIni("hooktest\\dbghelp.ini", 1, 1);
+        WritePrivateProfileStringA("silk", "mall", "0", "hooktest\\dbghelp.ini");
         Sleep(7000);
         g_sent = 0;
         double t3 = CallMall(player);
@@ -141,10 +141,10 @@ int main()
     printf("device 4, SQL known down: %.3f ms\n", Call(pc, player, 4, item));
     printf("gift field still 777: %s\n", *(int*)(player + 0x24BC) == 777 ? "yes" : "NO");
 
-    WriteIni("hooktest\\GS_silk.ini", 0, 1);
+    WriteIni("hooktest\\dbghelp.ini", 0, 1);
     Sleep(7000);
     printf("device 4, enabled=0: %.3f ms\n", Call(pc, player, 4, item));
-    WriteIni("hooktest\\GS_silk.ini", 1, 0);
+    WriteIni("hooktest\\dbghelp.ini", 1, 0);
     Sleep(7000);
     printf("device 4, enabled=1 again: %.3f ms\n", Call(pc, player, 4, item));
     Sleep(1500);

@@ -69,7 +69,7 @@ int main()
     CreateDirectoryA("sighttest", nullptr);
     CopyFileA("..\\bin\\dbghelp.dll", "sighttest\\dbghelp.dll", FALSE);
     DeleteFileA("sighttest\\GS_silk.log");
-    FILE* ini = nullptr; fopen_s(&ini, "sighttest\\GS_silk.ini", "w");
+    FILE* ini = nullptr; fopen_s(&ini, "sighttest\\dbghelp.ini", "w");
     fprintf(ini, "[silk]\nenabled=0\n[sql]\nconn=DRIVER={ODBC Driver 17 for SQL Server};SERVER=127.0.0.1,1;UID=x;PWD=x;\n"
                  "[unique]\nhide_notice=0\n[dungeon_sight]\nregions=-32733, 0x8030\n");
     fclose(ini);

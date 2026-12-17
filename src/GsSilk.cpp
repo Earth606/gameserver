@@ -11,11 +11,12 @@
 // - Only items whose payment device has bit 4 (gift silk) are touched; gold items etc. cost nothing.
 // - SQL runs on a worker thread. The game thread waits at most kWaitMs for the answer, and not at all
 //   while SQL is known to be down, so a slow or dead SQL server can never freeze the GameServer.
-// - GS_silk.ini is re-read live (checked every kReloadMs) and has an on/off switch: [silk] enabled=.
+// - dbghelp.ini is re-read live (checked every kReloadMs) and has an on/off switch: [silk] enabled=.
 // - Log lines from the game thread are queued and written by the worker (no file I/O on the game thread).
 //
 // Every dbghelp export is forwarded to C:\Windows\SysWOW64\dbghelp.dll (forwards.h).
-// Settings: GS_silk.ini next to this DLL. Log: GS_silk.log next to this DLL.
+// Settings: dbghelp.ini next to this DLL (v5.8+; an old GS_silk.ini is used only when there is no dbghelp.ini).
+// Log: GS_silk.log next to this DLL.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -64,7 +65,7 @@ static const DWORD kDeviceGift      = 0x4;         // info+0 = payment-device bi
 static const DWORD kWaitMs          = 250;         // longest the game thread waits for SQL
 static const DWORD kFallbackMs      = 60000;       // use the last SK_Silk answer this long if SQL is slow
 static const DWORD kRetryMs         = 10000;       // wait this long after a failed connect
-static const DWORD kReloadMs        = 5000;        // check GS_silk.ini for changes this often
+static const DWORD kReloadMs        = 5000;        // check dbghelp.ini for changes this often
 
 static char  g_dir[MAX_PATH];
 static char  g_ini[MAX_PATH];
@@ -202,7 +203,7 @@ static void ArenaFlushTeams();                                 // ArenaRejoin.cp
 static void UniqueLoadSettings(const char* ini, bool first);  // UniqueNotice.cpp ([unique] hide_notice=)
 static void UniqueReload();                                    // UniqueNotice.cpp (list from SQL)
 
-// Reads GS_silk.ini. A missing key keeps the current value, so a half-saved file can't flip anything.
+// Reads dbghelp.ini. A missing key keeps the current value, so a half-saved file can't flip anything.
 // Returns false (and changes nothing) when the file can't be read.
 static bool LoadSettings(bool first)
 {
@@ -497,10 +498,17 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         GetModuleFileNameA(h, g_dir, MAX_PATH);
         char* slash = strrchr(g_dir, '\\');
         if (slash) slash[1] = 0;
-        _snprintf_s(g_ini, _TRUNCATE, "%sGS_silk.ini", g_dir);
+        _snprintf_s(g_ini, _TRUNCATE, "%sdbghelp.ini", g_dir);
+        bool oldIni = false;
+        if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES) {     // not renamed yet: fall back to the old name
+            char old[MAX_PATH];
+            _snprintf_s(old, _TRUNCATE, "%sGS_silk.ini", g_dir);
+            if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) { strcpy_s(g_ini, old); oldIni = true; }
+        }
 
-        Log("GsSilk v5.7 loaded into %s", GetCommandLineA());
-        if (!LoadSettings(true)) { Log("NOT hooked: no GS_silk.ini next to the DLL"); return TRUE; }
+        Log("GsSilk v5.8 loaded into %s", GetCommandLineA());
+        Log("Settings file: %s%s", g_ini, oldIni ? "  (old name: rename it to dbghelp.ini)" : "");
+        if (!LoadSettings(true)) { Log("NOT hooked: no dbghelp.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first
         // device-4 price check (never inside DllMain).
         g_reqEvent  = CreateEventA(nullptr, FALSE, FALSE, nullptr);   // auto-reset

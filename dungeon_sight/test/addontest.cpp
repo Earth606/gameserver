@@ -73,14 +73,15 @@ int main(int argc, char** argv)
     _snprintf_s(p, _TRUNCATE, "%s\\dbghelp.dll", dir); CopyFileA("..\\bin\\dbghelp.dll", p, FALSE);
     _snprintf_s(p, _TRUNCATE, "%s\\DungeonSight.log", dir); DeleteFileA(p);
     _snprintf_s(p, _TRUNCATE, "%s\\GS_silk.log", dir); DeleteFileA(p);
-    _snprintf_s(p, _TRUNCATE, "%s\\DungeonSight.ini", dir);
+    _snprintf_s(p, _TRUNCATE, "%s\\DungeonSight.ini", dir); DeleteFileA(p);   // old v1 ini: must be ignored
+    _snprintf_s(p, _TRUNCATE, "%s\\GS_silk.ini", dir);
     if (def) DeleteFileA(p);
     else { FILE* ini = nullptr; fopen_s(&ini, p, "w"); fprintf(ini, "[dungeon_sight]\nregions=-32733, 0x8030\n"); fclose(ini); }
     if (chain) {
         _snprintf_s(p, _TRUNCATE, "%s\\dbghelp_gssilk.dll", dir);
         CopyFileA("C:\\Users\\Administrator\\Desktop\\Joymax_Bins\\GameServer\\GS1\\dbghelp.dll", p, FALSE);
         _snprintf_s(p, _TRUNCATE, "%s\\GS_silk.ini", dir);
-        FILE* ini = nullptr; fopen_s(&ini, p, "w");
+        FILE* ini = nullptr; fopen_s(&ini, p, "a");   // same file: GsSilk keys after [dungeon_sight]
         fprintf(ini, "[silk]\nenabled=0\n[sql]\nconn=DRIVER={ODBC Driver 17 for SQL Server};SERVER=127.0.0.1,1;UID=x;PWD=x;\n");
         fclose(ini);
     }

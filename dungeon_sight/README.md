@@ -47,12 +47,13 @@ Found by reverse engineering; all addresses are the same in GS1–GS8 (same exe)
 - Each `cmp …, 0x8001` becomes a `jmp` to a small stub that compares with 0x8001 and then with each listed region, and jumps
   back to the original `jnz` with the zero flag set if any matched. So the listed regions behave exactly like West_China;
   every other region and the open world run the original code.
-- Regions come from `DungeonSight.ini` next to the exe:
+- Regions come from the ONE ini next to the exe: `dbghelp.ini`, or `GS_silk.ini` when there is no `dbghelp.ini`
+  (v2; the old GsSilk v5.3 can only read `GS_silk.ini`, so keep that name while chaining to it):
   ```
   [dungeon_sight]
   regions=-32733
   ```
-  Comma list, signed or hex (0x8023). Empty value = off. No ini, or no key = -32733. Up to 8 regions.
+  Comma list, signed or hex (0x8023). Empty value = off. No ini, or no key = -32733. `DungeonSight.log` shows `Settings file: ...`. Up to 8 regions.
 - Exports: every dbghelp function is forwarded to `C:\Windows\SysWOW64\dbghelp.dll` (`src/forwards.h`, same as GsSilk).
 - If `dbghelp_gssilk.dll` is next to it, it loads it. That is the GsSilk DLL that was `dbghelp.dll` before, renamed, so
   gift silk, CTF/arena teams and the unique notice filter keep working exactly as before (their own `GS_silk.ini` / `GS_silk.log`).
@@ -62,8 +63,8 @@ Found by reverse engineering; all addresses are the same in GS1–GS8 (same exe)
 
 | GameServer | Steps |
 |---|---|
-| Already has our `dbghelp.dll` (now GS1–GS4) | 1. rename its `dbghelp.dll` → `dbghelp_gssilk.dll` (nothing else changes; `GS_silk.ini` stays)  2. copy `release/dbghelp.dll` and `release/DungeonSight.ini` next to `SR_GameServer.exe` |
-| Has no `dbghelp.dll` (now GS5–GS8) | copy `release/dbghelp.dll` and `release/DungeonSight.ini` next to `SR_GameServer.exe` |
+| Already has our `dbghelp.dll` (now GS1–GS4) | 1. rename its `dbghelp.dll` → `dbghelp_gssilk.dll` 2. copy `release/dbghelp.dll` next to `SR_GameServer.exe`  3. add the `[dungeon_sight]` lines to its `GS_silk.ini` |
+| Has no `dbghelp.dll` (now GS5–GS8) | copy `release/dbghelp.dll` next to `SR_GameServer.exe` (no ini needed: default -32733) |
 
 Start it. `DungeonSight.log` (next to the exe) must show:
 ```
@@ -73,12 +74,13 @@ Loaded dbghelp_gssilk.dll (GsSilk, unchanged; see GS_silk.log)      <- only wher
 and `GS_silk.log` still shows its usual `Hooked the price check …` lines. Only the GameServer that hosts region -32733
 needs it; on the others it changes nothing.
 
-**Undo:** stop the GameServer, delete `dbghelp.dll` and `DungeonSight.ini`, rename `dbghelp_gssilk.dll` back to `dbghelp.dll`.
+**Undo:** stop the GameServer, delete `dbghelp.dll` (and the `[dungeon_sight]` lines), rename `dbghelp_gssilk.dll` back to `dbghelp.dll`.
 
-`release/dbghelp.dll` = DungeonSight v1, MD5 `B82B1B3AF54C443D8E3AEBA0ACB5BD57`.
+`release/dbghelp.dll` = DungeonSight v2 (one ini), MD5 `10F7957CA0A895088250DAC7C9561A9D`.
 
 Note: the live GS1–GS4 `dbghelp.dll` is the v5.3 GsSilk build (MD5 `CBC7E89C5156C0171F363985854DBE88`; it logs "GsSilk v4").
-`../release/dbghelp.dll` (v5.6) would also switch on the v5.4–v5.6 changes. With this add-on there is no need to change GsSilk at all.
+`../release/dbghelp.dll` (GsSilk v5.8) has this same fix built in with one `dbghelp.ini`, and also switches on the v5.4–v5.6 changes.
+Use v5.8 OR this add-on, never both.
 
 ## Tests (done 2026-12-16, offline)
 

@@ -11,3 +11,4 @@ obj/
 !release/dbghelp.dll
 !dungeon_sight/release/dbghelp.dll
 !dungeon_sight/release/DungeonSight.ini
+!release/dbghelp.ini

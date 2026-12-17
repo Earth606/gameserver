@@ -1,10 +1,11 @@
 // DungeonSight add-on: dbghelp.dll proxy for SR_GameServer.exe (32-bit) that ONLY changes dungeon sight.
 //
 // - Every dbghelp export is forwarded to C:\Windows\SysWOW64\dbghelp.dll (forwards.h, same as GsSilk).
-// - On load it patches the 5 region-0x8001 checks so the regions in DungeonSight.ini see whole dof blocks
+// - On load it patches the 5 region-0x8001 checks so the regions in dbghelp.ini [dungeon_sight] see whole dof blocks
 //   (DungeonSight.cpp; default -32733 = C9 Arena Stage when the ini or the key is missing).
 // - If dbghelp_gssilk.dll is next to it (the GsSilk DLL that was dbghelp.dll before, renamed), it is loaded
-//   unchanged, so the silk / other GsSilk features keep working exactly as before. Its own GS_silk.ini/.log stay.
+//   unchanged, so the silk / other GsSilk features keep working exactly as before. One ini: dbghelp.ini, or GS_silk.ini when there is no dbghelp.ini
+//   (the old GsSilk v5.3 can only read GS_silk.ini, so keep that name while chaining to it).
 // Log: DungeonSight.log next to this DLL. Nothing else in the server is touched.
 
 #define WIN32_LEAN_AND_MEAN
@@ -40,9 +41,12 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         GetModuleFileNameA(h, g_dir, MAX_PATH);
         char* slash = strrchr(g_dir, '\\');
         if (slash) slash[1] = 0;
-        _snprintf_s(g_ini, _TRUNCATE, "%sDungeonSight.ini", g_dir);
+        _snprintf_s(g_ini, _TRUNCATE, "%sdbghelp.ini", g_dir);
+        if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES)
+            _snprintf_s(g_ini, _TRUNCATE, "%sGS_silk.ini", g_dir);
         _snprintf_s(g_log, _TRUNCATE, "%sDungeonSight.log", g_dir);
-        Log("DungeonSight v1 loaded into %s", GetCommandLineA());
+        Log("DungeonSight v2 loaded into %s", GetCommandLineA());
+        Log("Settings file: %s", g_ini);
         InstallDungeonSight();
 
         char chain[MAX_PATH];

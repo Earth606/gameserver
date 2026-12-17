@@ -1,17 +1,27 @@
-DungeonSight add-on (dbghelp.dll, v1) - fixes monsters/players vanishing after one step in the C9 arena (region -32733).
+DungeonSight add-on (dbghelp.dll, v2) - fixes monsters/players vanishing after one step in the C9 arena (region -32733).
 It ONLY patches 5 dungeon-sight checks in SR_GameServer.exe (in memory, the exe file is not changed).
-Your current GsSilk DLL keeps working unchanged: the add-on loads it under its new name.
+
+PREFER GsSilk v5.8 instead (C:\Users\Administrator\Desktop\Power Client\_RE\proposed\gs_dll_v5.8\):
+it has this same fix built in, with ONE settings file named dbghelp.ini. Use this add-on only if you want to keep
+the old GsSilk DLL (v5.3) that GS1-GS4 run now. Never install both.
+
+Settings: ONE ini file. The add-on reads dbghelp.ini, or GS_silk.ini when there is no dbghelp.ini.
+The old GsSilk v5.3 can only read GS_silk.ini, so with this add-on keep the name GS_silk.ini and add to it:
+
+  [dungeon_sight]
+  regions=-32733
+
+(-32733 is also the default when the section is missing. Empty value = off.)
 
 On each GameServer (GS1..GS8) - stop it first:
   A) GS that already has our dbghelp.dll (GS1-GS4 now):
-     1. Rename its dbghelp.dll  ->  dbghelp_gssilk.dll     (do not change anything else; GS_silk.ini stays)
-     2. Copy this dbghelp.dll and DungeonSight.ini next to SR_GameServer.exe
+     1. Rename its dbghelp.dll  ->  dbghelp_gssilk.dll
+     2. Copy this dbghelp.dll next to SR_GameServer.exe; add the [dungeon_sight] lines above to GS_silk.ini
   B) GS without a dbghelp.dll (GS5-GS8 now):
-     Copy this dbghelp.dll and DungeonSight.ini next to SR_GameServer.exe
+     Copy this dbghelp.dll next to SR_GameServer.exe (no ini needed: default -32733)
 Start the GS. DungeonSight.log (next to the exe) must show:
+  Settings file: ...GS_silk.ini
   Dungeon sight: regions -32733 (0x8023) see whole dof blocks like 0x8001 (5 checks patched)
   and on A) also: Loaded dbghelp_gssilk.dll (GsSilk, unchanged; see GS_silk.log)
-GS_silk.log must still show its usual "Hooked the price check ..." lines.
 
-Undo: stop the GS, delete dbghelp.dll + DungeonSight.ini, rename dbghelp_gssilk.dll back to dbghelp.dll (A) - done.
-Only GameServers that host region -32733 need it; on the others it changes nothing (other regions are untouched).
+Undo: stop the GS, delete dbghelp.dll, rename dbghelp_gssilk.dll back to dbghelp.dll (A) - done.

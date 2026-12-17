@@ -45,7 +45,7 @@ int main()
 
     CreateDirectoryA("zerktest", nullptr);
     CopyFileA("..\\bin\\dbghelp.dll", "zerktest\\dbghelp.dll", FALSE);
-    char ini[MAX_PATH]; GetFullPathNameA("zerktest\\GS_silk.ini", MAX_PATH, ini, nullptr);
+    char ini[MAX_PATH]; GetFullPathNameA("zerktest\\dbghelp.ini", MAX_PATH, ini, nullptr);
     DeleteFileA("zerktest\\GS_silk.log");
     WriteIni(ini, 0);
     HMODULE h = LoadLibraryA("zerktest\\dbghelp.dll");
