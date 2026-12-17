@@ -1,14 +1,16 @@
 ﻿# GameServer DLL (dbghelp.dll proxy for SR_GameServer.exe)
 
 Loaded by SR_GameServer.exe as `dbghelp.dll` (calls forwarded to the system dbghelp, see `src/forwards.h`).
-Current version: **v5.4**.
+Current version: **v5.7**.
 
 | File | What it does |
 |---|---|
 | `src/GsSilk.cpp` | Gift silk: NPC items with PaymentDevice 4 are paid from `SK_Silk.silk_gift` (hook in the price check at 0x75C384); old Item Mall 0x35F7 sender at 0x614DE0 (`[silk] mall=`) |
 | `src/ArenaRejoin.cpp` | CTF / Battle Arena team tables + Battle Arena rejoin (vtable hooks on Enter / CTF timer / BA End) |
 | `src/UniqueNotice.cpp` | Unique spawn/kill notice filter from `SILKROAD_R_EVENTS.dbo._x_UniqueNoNotice` |
-| `test/` | hooktest / loadtest helpers |
+| `src/UniqueZerk.cpp` | Uniques (rarity 3/8) give no zerk on the last hit, always on (docs/unique_zerk.md) |
+| `src/DungeonSight.cpp` | Listed dungeon regions see whole dof blocks like 0x8001 (`[dungeon_sight] regions=`, docs/dungeon_sight.md) |
+| `test/` | hooktest / loadtest helpers, zerktest (zt.bat), sighttest (st.bat) |
 
 Build: `build.bat` (VS 2022 Build Tools, x86) -> `bin\dbghelp.dll`.
 Settings: `GS_silk.ini` next to the exe (read live; not in this repo, it holds the SQL connection).
@@ -24,7 +26,7 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v5.6 (v5.4 + uniques always give no zerk, no ini setting, see docs/unique_zerk.md), MD5 `ABF82AB50E916A977F64743CF869E396`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
+`release/dbghelp.dll` = v5.7 (v5.4 + uniques always give no zerk + dungeon sight `[dungeon_sight] regions=`, see docs/unique_zerk.md and docs/dungeon_sight.md), MD5 `51FE31FF3E3567CC07A837C7DCE515AA`. Copy it next to SR_GameServer.exe (GS1-GS4) and restart.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
 
 ## DungeonSight add-on (separate DLL)

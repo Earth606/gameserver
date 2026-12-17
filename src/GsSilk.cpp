@@ -485,6 +485,7 @@ static bool InstallHook()
 #include "ArenaRejoin.cpp"
 #include "UniqueNotice.cpp"
 #include "UniqueZerk.cpp"
+#include "DungeonSight.cpp"
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 {
@@ -498,7 +499,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         if (slash) slash[1] = 0;
         _snprintf_s(g_ini, _TRUNCATE, "%sGS_silk.ini", g_dir);
 
-        Log("GsSilk v5.6 loaded into %s", GetCommandLineA());
+        Log("GsSilk v5.7 loaded into %s", GetCommandLineA());
         if (!LoadSettings(true)) { Log("NOT hooked: no GS_silk.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first
         // device-4 price check (never inside DllMain).
@@ -512,6 +513,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         InstallArenaRejoin();                                      // CTF rejoin: own team's base (ArenaRejoin.cpp)
         InstallUniqueNotice();                                     // hide listed uniques' notices (UniqueNotice.cpp)
         InstallUniqueZerk();                                       // uniques give no zerk (UniqueZerk.cpp)
+        InstallDungeonSight();                                     // open dungeons see the whole arena (DungeonSight.cpp)
     }
     return TRUE;
 }
