@@ -63,7 +63,8 @@ int main()
                  "[unique]\nhide_notice=0\n"
                  "[wheel]\nlines_legend=0,0,0,0,0,0,0,0,0,10000\nlines_rare=5000,5000\n"
                  "options=MATTR_STR:300, MATTR_DUR:0, MATTR_EVADE_BLOCK:200, bad\n"
-                 "values_str=1,1,1,1,1,5\nlog=0\n");
+                 "values_str=1,1,1,1,1,5\nlog=0\n"
+                 "options_weapon=MATTR_STR:0\nmax_same=1\nkeep_lines=2\ngrade_star=legend\n");
     fclose(ini);
     if (!LoadLibraryA("wheeltest\\dbghelp.dll")) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
 
@@ -72,6 +73,13 @@ int main()
     Check(*(BYTE*)0x5ED9D2 == 0xE8 && CallTarget(0x5ED9D2) != 0x5ECDB0, "option call redirected");
     Check(*(BYTE*)0x5EDA2A == 0xE8, "value call 1 redirected");
     Check(v2[0] == 0x8B && v2[1] == 0xCE && v2[2] == 0xE8 && CallTarget(0x5EDB47) == CallTarget(0x5EDA2A), "value call 2 = mov ecx,esi / call same hook");
+    Check(*(BYTE*)0x5ED810 == 0xE9 && *(BYTE*)0x5ED815 == 0x90 && *(BYTE*)0x5ED816 == 0x90, "wheel entry hooked (jmp + 2 nop)");
+    BYTE* stub = (BYTE*)CallTarget(0x5ED810);
+    Check(stub[0] == 0x51 && stub[1] == 0xE8 && stub[6] == 0x59 && stub[7] == 0x6A && stub[14] == 0xE9 && CallTarget((DWORD)stub + 14) == 0x5ED817,
+          "entry stub: push ecx / call WheelBegin / pop ecx / push -1 / push / jmp 0x5ED817");
+    typedef void (__cdecl* BeginFn)();
+    BeginFn begin = (BeginFn)CallTarget((DWORD)stub + 1);
+    Check(*(WORD*)0x5ED926 == 0x9090, "keep_lines=2 -> jnz at 0x5ED926 is 90 90");
     CountFn count = (CountFn)CallTarget(0x5ED914);
     PickFn  pick  = (PickFn)CallTarget(0x5ED9D2);
     ValueFn value = (ValueFn)CallTarget(0x5EDA2A);
@@ -82,11 +90,12 @@ int main()
     printf("      Moon (rare) 5000/5000: 2 lines %.1f%%, 3 lines %.1f%%, other %d\n", c2 / 200.0, c3 / 200.0, other);
     Check(!other && Near(c2 / 200.0, 50, 2), "Moon (rare) lines_rare=5000,5000 -> 2 or 3 lines, ~50/50");
     int before = g_fakeCount; BYTE rn = count(nullptr, nullptr, 0, 0); BYTE rm = count(nullptr, nullptr, 0, 2);
-    Check(rn == 5 && rm == 5 && g_fakeCount == before + 2, "normal / Star (magic) without lines_ -> server's own roll");
+    Check(rn == 5 && g_fakeCount == before + 1, "normal without lines_ -> server's own roll");
+    Check(rm == 11, "grade_star=legend -> Seal of Star uses lines_legend (11)");
 
     BYTE str[0x1C]; int hits[5] = {}; const int N = 50000;
     for (int i = 0; i < N; i++) {
-        memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x60001, str);
+        begin(); memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x01010000, str);   // armor (general options=)
         const char* nm = *(DWORD*)(str + 0x18) >= 16 ? *(const char**)(str + 4) : (const char*)(str + 4);
         for (int k = 0; k < 5; k++) if (!strcmp(nm, kNames[k])) hits[k]++;
     }
@@ -95,6 +104,20 @@ int main()
     for (int k = 0; k < 5; k++) printf("      %-18s %5.1f%% (want %5.1f%%)\n", kNames[k], hits[k] * 100.0 / N, want[k]);
     bool okp = hits[2] == 0; for (int k = 0; k < 5; k++) okp = okp && Near(hits[k] * 100.0 / N, want[k], 1.0);
     Check(okp, "options= rates (STR x3, DUR never, long name EVADE_BLOCK x2)");
+    int wstr = 0; for (int i = 0; i < 20000; i++) { begin(); memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x06010000, str);
+        const char* nm = *(DWORD*)(str + 0x18) >= 16 ? *(const char**)(str + 4) : (const char*)(str + 4); wstr += !strcmp(nm, "MATTR_STR"); }
+    Check(wstr == 0, "options_weapon=MATTR_STR:0 -> weapons never get STR (wins over options=)");
+    bool distinct = true;
+    for (int r = 0; r < 2000 && distinct; r++) {
+        begin(); char seen[4][24] = {};
+        for (int k = 0; k < 4; k++) {
+            memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x01010000, str);
+            const char* nm = *(DWORD*)(str + 0x18) >= 16 ? *(const char**)(str + 4) : (const char*)(str + 4);
+            for (int j = 0; j < k; j++) if (!strcmp(seen[j], nm)) distinct = false;
+            strcpy_s(seen[k], nm);
+        }
+    }
+    Check(distinct, "max_same=1 -> 4 lines on one item are 4 different options (2000 items)");
 
     static DWORD list[6] = { 1, 2, 3, 4, 6, 7 };
     DWORD obj[8] = { 0x00E02E54, 0x00737472, 0, 0, 0, (DWORD)list, (DWORD)(list + 6), 0 };
