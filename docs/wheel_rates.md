@@ -1,14 +1,14 @@
-# GameServer DLL v6.1: Wheel of Fate / Fortune rates and rules
+# GameServer DLL v6.2: Wheel of Fate / Fortune rates, rules, success and per-item settings
 
-Files: `dbghelp.dll` (v6.1) + `dbghelp.ini` (all settings: your v5.9 ones + new `[wheel]` section).
+Files: `dbghelp.dll` (v6.2) + `dbghelp.ini` (all settings: your v5.9 ones + new `[wheel]` section).
 
 ## Install (GS1-GS4)
 1. Stop the GameServer.
 2. Copy `dbghelp.dll` and `dbghelp.ini` next to `SR_GameServer.exe` (replace the old ones).
 3. Start it. `GS_silk.log` should show:
-   - `GsSilk v6.1 loaded`
+   - `GsSilk v6.2 loaded`
    - `Settings: wheel max_same=1` (plus any rates you set)
-   - `Wheel hooked (entry 0x005ED810, keep rule 0x005ED926, line count 0x005ED914, option 0x005ED9D2, value 0x005EDA2A / 0x005EDB45)`
+   - `Wheel hooked (entry 0x005ED810, success roll 0x005E7913, keep rule 0x005ED926, line count 0x005ED914, option 0x005ED9D2, value 0x005EDA2A / 0x005EDB45)`
 
 The staged ini sets only `max_same=1` (no option twice on one item); every other `[wheel]` key is empty = as before. Edit `[wheel]` while the server runs:
 the DLL reloads it within a few seconds (log: `Settings reloaded: wheel rates ...`).
@@ -24,6 +24,7 @@ the DLL reloads it within a few seconds (log: `Settings reloaded: wheel rates ..
 | `keep_lines` | Fate line count: 1 = server (never below current), 0 = may drop, 2 = never drops | `keep_lines=0` |
 | `grade_plain/star/moon/sun` | which `lines_` table each seal uses | `grade_moon=legend` |
 | `enabled` | 0 = all wheel rolls are the server's own | |
+| `success` | chance in % that the wheel works; empty = server (stone Param2 = 100, always) | `success=70` |
 | `log=1` | log every roll | |
 
 Grades: no seal = normal, Seal of Star = magic, Seal of Moon = rare, Seal of Sun = legend.
@@ -35,3 +36,29 @@ v6.1: entry stub, keep_lines=2 bytes, grade_star=legend, options_weapon, max_sam
 zerk, sight and old-ini tests still ALL OK. Not yet tried in game.
 
 Weapons have only 6 options in `_RefRnd_MagicOpt`, so with `max_same=1` a weapon with 7+ lines still repeats one (the DLL keeps the last pick after 200 tries).
+
+## Special rates for one item (v6.2)
+Add a section `[wheel:CODENAME]` with any `[wheel]` keys; keys left out come from `[wheel]`.
+CODENAME is the item being wheeled or the wheel stone. `NAME_*` matches every codename that starts with `NAME_`
+(one `*`, at the end). Item section beats stone section; exact beats `*`; a longer `*` beats a shorter one.
+
+```ini
+[wheel:ITEM_CH_SWORD_11_C_RARE]
+success=50
+lines_legend=0,0,0,0,0,0,0,0,5000,5000
+
+[wheel:ITEM_EU_*]
+options=MATTR_INT:200
+
+[wheel:ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD]
+success=80
+```
+The log shows each section when loaded (`Settings: [wheel:...] ...`); with `log=1` each wheel logs the item, the stone
+and which section it used.
+
+On a failed success roll the server's own fail path runs (0x5E7926). The mall wheels have Param2 = 100, so that path
+was never used before: check in game what the client shows and whether the stone is used up before setting `success`
+below 100 for players.
+
+v6.2 test: item and stone sections, exact vs `*`, inheritance, success=25 measured 24.3%, success=0/100, server roll kept
+(`rand()%100 <= chance`), short (inline) codenames, bad pointers -> no crash. ALL OK.

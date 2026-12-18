@@ -14,6 +14,27 @@ static const char* kNames[5] = { "MATTR_STR", "MATTR_INT", "MATTR_DUR", "MATTR_H
 static char g_long[64];
 static DWORD g_seed = 12345;
 static DWORD Rnd() { g_seed = g_seed * 1103515245 + 12345; return (g_seed >> 8); }
+static int g_fakeRand = 0;
+static int __cdecl FakeRand() { return g_fakeRand++ % 100; }   // 0..99 in turn: server roll chance c works (c+1)%
+// fake wheel object: this+8 -> inv; inv+0x25AE item, +0x25BA stone; item+0x34 -> x; x+0x18 -> ref; ref+0x10 = codename
+static BYTE* FakeItem(const char* name)
+{
+    BYTE* ref = (BYTE*)calloc(1, 0x300); BYTE* x = (BYTE*)calloc(1, 0x40); BYTE* item = (BYTE*)calloc(1, 0x40);
+    size_t n = strlen(name);
+    if (n < 16) { memcpy(ref + 0x14, name, n + 1); *(DWORD*)(ref + 0x28) = 15; }
+    else { char* d = _strdup(name); *(char**)(ref + 0x14) = d; *(DWORD*)(ref + 0x28) = (DWORD)n; }
+    *(DWORD*)(ref + 0x24) = (DWORD)n;
+    *(BYTE**)(x + 0x18) = ref; *(BYTE**)(item + 0x34) = x;
+    return item;
+}
+static void* FakeWheel(const char* item, const char* stone)
+{
+    BYTE* self = (BYTE*)calloc(1, 0x20); BYTE* inv = (BYTE*)calloc(1, 0x2600);
+    *(BYTE**)(self + 8) = inv;
+    if (item) *(BYTE**)(inv + 0x25AE) = FakeItem(item);
+    if (stone) *(BYTE**)(inv + 0x25BA) = FakeItem(stone);
+    return self;
+}
 static void __fastcall FakePick(void*, void*, DWORD, void* s)
 {
     g_fakePicks++;
@@ -54,6 +75,7 @@ int main()
     DWORD old; VirtualProtect(g_image, sizeof(g_image), PAGE_EXECUTE_READWRITE, &old);
     Jmp(0x5ECCF0, (void*)&FakeCount);
     Jmp(0x5ECDB0, (void*)&FakePick);
+    Jmp(0xC72EB7, (void*)&FakeRand);
 
     CreateDirectoryA("wheeltest", nullptr);
     CopyFileA("..\\bin\\dbghelp.dll", "wheeltest\\dbghelp.dll", FALSE);
@@ -64,7 +86,12 @@ int main()
                  "[wheel]\nlines_legend=0,0,0,0,0,0,0,0,0,10000\nlines_rare=5000,5000\n"
                  "options=MATTR_STR:300, MATTR_DUR:0, MATTR_EVADE_BLOCK:200, bad\n"
                  "values_str=1,1,1,1,1,5\nlog=0\n"
-                 "options_weapon=MATTR_STR:0\nmax_same=1\nkeep_lines=2\ngrade_star=legend\n");
+                 "options_weapon=MATTR_STR:0\nmax_same=1\nkeep_lines=2\ngrade_star=legend\n"
+                 "[wheel:ITEM_CH_SWORD_11_*]\nsuccess=25\nlines_legend=10000\n"
+                 "[wheel:ITEM_CH_SWORD_11_A_RARE]\nlines_legend=0,10000\n"
+                 "[wheel:ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD]\nsuccess=100\noptions=MATTR_STR:0\nkeep_lines=0\n"
+                 "[wheel:ITEM_CH_BOW_*]\nenabled=0\n"
+                 "[wheel:ITEM_SHORT]\nsuccess=0\n");
     fclose(ini);
     if (!LoadLibraryA("wheeltest\\dbghelp.dll")) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
 
@@ -75,10 +102,19 @@ int main()
     Check(v2[0] == 0x8B && v2[1] == 0xCE && v2[2] == 0xE8 && CallTarget(0x5EDB47) == CallTarget(0x5EDA2A), "value call 2 = mov ecx,esi / call same hook");
     Check(*(BYTE*)0x5ED810 == 0xE9 && *(BYTE*)0x5ED815 == 0x90 && *(BYTE*)0x5ED816 == 0x90, "wheel entry hooked (jmp + 2 nop)");
     BYTE* stub = (BYTE*)CallTarget(0x5ED810);
-    Check(stub[0] == 0x51 && stub[1] == 0xE8 && stub[6] == 0x59 && stub[7] == 0x6A && stub[14] == 0xE9 && CallTarget((DWORD)stub + 14) == 0x5ED817,
-          "entry stub: push ecx / call WheelBegin / pop ecx / push -1 / push / jmp 0x5ED817");
-    typedef void (__cdecl* BeginFn)();
-    BeginFn begin = (BeginFn)CallTarget((DWORD)stub + 1);
+    Check(stub[0] == 0x51 && stub[1] == 0x51 && stub[2] == 0xE8 && stub[7] == 0x83 && stub[10] == 0x59 && stub[11] == 0x6A &&
+          !memcmp(stub + 11, "\x6A\xFF\x68\x2B\xD2\xCC\x00", 7) && stub[18] == 0xE9 && CallTarget((DWORD)stub + 18) == 0x5ED817,
+          "entry stub: push ecx / push ecx / call WheelBegin / add esp,4 / pop ecx / push -1 / push / jmp 0x5ED817");
+    typedef void (__cdecl* Begin1Fn)(void*);
+    Begin1Fn begin1 = (Begin1Fn)CallTarget((DWORD)stub + 2);
+    void* plain = FakeWheel(nullptr, nullptr);
+    auto begin = [&]() { begin1(plain); };
+    const BYTE* rl = (const BYTE*)0x5E7913;
+    Check(rl[0] == 0x56 && rl[1] == 0xFF && rl[2] == 0x74 && rl[3] == 0x24 && rl[4] == 0x18 && rl[5] == 0xE8 && rl[10] == 0x85 && rl[11] == 0xC0 &&
+          rl[12] == 0x0F && rl[13] == 0x85 && 0x5E7913 + 18 + *(LONG*)(rl + 14) == 0x5E79A5 && rl[18] == 0x90 && rl[19] == 0x8B,
+          "success roll 0x5E7913: push esi / push [esp+18] / call / test / jnz 0x5E79A5 / nop (next: mov eax,[esi+8])");
+    typedef int (__stdcall* SuccessFn)(void*, int);
+    SuccessFn success = (SuccessFn)CallTarget(0x5E7913 + 5);
     Check(*(WORD*)0x5ED926 == 0x9090, "keep_lines=2 -> jnz at 0x5ED926 is 90 90");
     CountFn count = (CountFn)CallTarget(0x5ED914);
     PickFn  pick  = (PickFn)CallTarget(0x5ED9D2);
@@ -129,6 +165,35 @@ int main()
     Check(value(obj2, nullptr) == 42, "other value object -> its own function (server)");
 
     Sleep(1500);
+    // --- v6.2: [wheel:CODENAME] sections and success=
+    begin(); Check(count(nullptr, nullptr, 2, 1) == 11, "no item -> [wheel] (legend 11 lines)");
+    { int ok = 0; for (int i = 0; i < 1000; i++) ok += success(plain, 100); Check(ok == 1000, "[wheel] no success= -> server roll, chance 100 always works"); }
+    { int ok = 0; g_fakeRand = 0; for (int i = 0; i < 1000; i++) ok += success(plain, 49); Check(ok == 500, "server roll keeps rand()%100 <= chance (49 -> 50%)"); }
+    void* swA = FakeWheel("ITEM_CH_SWORD_11_A_RARE", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_01");
+    void* swB = FakeWheel("ITEM_CH_SWORD_11_B_RARE", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_01");
+    begin1(swA); Check(count(nullptr, nullptr, 2, 1) == 3, "[wheel:ITEM_CH_SWORD_11_A_RARE] exact beats ITEM_CH_SWORD_11_* (3 lines)");
+    begin1(swB); Check(count(nullptr, nullptr, 2, 1) == 2, "[wheel:ITEM_CH_SWORD_11_*] matches ITEM_CH_SWORD_11_B_RARE (2 lines)");
+    Check(*(WORD*)0x5ED926 == 0x9090, "item section inherits keep_lines=2 from [wheel]");
+    { int ok = 0; for (int i = 0; i < 20000; i++) ok += success(swB, 100); printf("      SWORD_11 success=25: %.1f%%\n", ok / 200.0);
+      Check(Near(ok / 200.0, 25, 1.5), "success=25 -> ~25% even with stone chance 100"); }
+    { int ok = 0; for (int i = 0; i < 2000; i++) ok += success(swA, 100); Check(Near(ok / 20.0, 100, 0.01), "exact section without success= -> server (always)"); }
+    void* hold = FakeWheel("ITEM_EU_TSTAFF_10_A_RARE", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD");
+    begin1(hold);
+    Check(*(WORD*)0x5ED926 == 0x18EB, "stone section keep_lines=0 -> jnz becomes jmp (EB 18)");
+    { int st = 0, du = 0; for (int i = 0; i < 20000; i++) { memset(str, 0, sizeof(str)); begin1(hold); pick(nullptr, nullptr, 0x01010000, str);
+        const char* nm = *(DWORD*)(str + 0x18) >= 16 ? *(const char**)(str + 4) : (const char*)(str + 4); st += !strcmp(nm, "MATTR_STR"); du += !strcmp(nm, "MATTR_DUR"); }
+      Check(st == 0 && du > 0, "stone section options=MATTR_STR:0 replaces [wheel] options (STR never, DUR back to normal)"); }
+    { int ok = 0; for (int i = 0; i < 2000; i++) ok += success(hold, 5); Check(ok == 2000, "stone section success=100 -> always, even with chance 5"); }
+    void* sword_hold = FakeWheel("ITEM_CH_SWORD_11_C_RARE", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD");
+    begin1(sword_hold); Check(count(nullptr, nullptr, 2, 1) == 2, "item section beats stone section");
+    void* bow = FakeWheel("ITEM_CH_BOW_11_C_RARE", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_01");
+    begin1(bow); { int b0 = g_fakeCount; Check(count(nullptr, nullptr, 2, 1) == 5 && g_fakeCount == b0 + 1, "[wheel:ITEM_CH_BOW_*] enabled=0 -> server roll");
+      Check(*(WORD*)0x5ED926 == 0x1875, "enabled=0 -> keep rule back to the server's (75 18)"); }
+    void* shortw = FakeWheel("ITEM_SHORT", "ITEM_X");
+    { int ok = 0; for (int i = 0; i < 2000; i++) ok += success(shortw, 100); Check(ok == 0, "short codename (inline string) [wheel:ITEM_SHORT] success=0 -> never"); }
+    BYTE* broken = (BYTE*)calloc(1, 0x20); *(BYTE**)(broken + 8) = (BYTE*)0x10;
+    begin1(broken); Check(count(nullptr, nullptr, 2, 1) == 11, "bad pointers -> no crash, [wheel]");
+
     printf(fails ? "\nFAILED (%d)\n" : "\nALL OK\n", fails);
     return fails;
 }
