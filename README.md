@@ -1,7 +1,7 @@
 ﻿# GameServer DLL (dbghelp.dll proxy for SR_GameServer.exe)
 
 Loaded by SR_GameServer.exe as `dbghelp.dll` (calls forwarded to the system dbghelp, see `src/forwards.h`).
-Current version: **v5.9**.
+Current version: **v6.0**.
 
 | File | What it does |
 |---|---|
@@ -26,7 +26,7 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v5.9 (v5.4 + uniques always give no zerk + dungeon sight with `cell=` range, see docs/unique_zerk.md and docs/dungeon_sight.md), MD5 `93EF94D32E4A5CB8196C00987F0EF006`.
+`release/dbghelp.dll` = v6.0 (v5.9 + Wheel of Fate / Fortune rates in `[wheel]`, see docs/wheel_rates.md), MD5 `43D9E7997EA0096E9154BEE83CB8BD42`.
 `release/dbghelp.ini` = the ONE settings file, every key with comments (set `conn=` to your read-only SQL login; the real one is never in this repo).
 Copy both next to SR_GameServer.exe (GS1-GS4), remove the old `GS_silk.ini`, and restart. v5.8 reads `dbghelp.ini`; without it, it falls back to an old `GS_silk.ini` and logs `(old name: rename it to dbghelp.ini)`.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
