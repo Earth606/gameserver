@@ -90,3 +90,30 @@ amount_MATTR_HR=max
 
 v6.3 test: line_count, force (2x STR with max_same=1, `*`, impossible option -> no hang), amount max / number / range /
 FourCC fallback without a pick, values_ still used without amount_. ALL OK (with zerk, sight, fb). Not yet tried in game.
+
+## Pity counter (v6.4)
+```
+Pity counter (v6.4), Wheel of Fortune only. [pity] in dbghelp.ini, live reload:
+  fortune_chest=MATTR_STR:8:30000      OPTION:lines:guarantee[:start]   (start default 25000 for 30000)
+  fortune_chest_lines=11               the chest must have this many lines to count
+  file=wheel_pity.txt                  counters, "ID64 count" per line; every GameServer must use the same file
+What counts: a Wheel of Fortune spin (stone Param3 = 2) on a chest (TypeID4 3 of garment / protector / armor,
+CH and EU) with 11 lines. Wheel of Fate, the one-line wheel, other parts and other line counts: server rolls.
+Key: the item's own ItemDBID (_Items.ID64), read with the item's vtable +0x434, the same call the server makes
+on the wheeled item at 0x5EC76D. Same DB for all GameServers, so restarts and server moves keep the count.
+  spins 1..25000      never 8 STR (at most 7; without this ~42% of chests would have 8+ STR by spin 20000:
+                      a chest line is STR 15% in _RefRnd_MagicOpt)
+  spins 25001..30000  chance 1/(30001 - spin), so the hit comes evenly across the window (median ~27500)
+  spin 30000          always
+  hit                 exactly 8 STR on random lines, the other 3 the usual pick without STR; values untouched
+                      (each STR line 1..8 even); the counter goes back to 0
+max_same must be 0 (set in the shipped ini). Each counted spin is logged, e.g.
+  Wheel pity: item 123456789 spin 27341 of 30000 -> HIT: forced the lines below, counter back to 0
+  Wheel pity: item 123456789: 8 x MATTR_STR on lines 1,2,4,5,6,8,9,11
+Safety: at start the DLL checks the bytes at 0x5ED8E7 (stone kind), 0x5EC76D (ItemDBID call) and 0x54AB90 (line
+count). Any difference: "Wheel pity NOT installed" and the pity stays off; the other hooks keep their own check
+("Wheel rates NOT installed" = nothing changed at all).
+Tested on the mapped exe copy (test\wt.bat, window 251..300 for speed): 60 chests all hit in 251..300, never
+before; every hit exactly 8 STR; never more than 7 STR without a hit; counter file re-read each spin (edited to
+299 -> spin 300 hits); head / Fate / 10-line chest / no DBID not counted. Not tried in game yet.
+```

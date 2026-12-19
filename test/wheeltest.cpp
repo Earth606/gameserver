@@ -17,9 +17,13 @@ static DWORD Rnd() { g_seed = g_seed * 1103515245 + 12345; return (g_seed >> 8);
 static int g_fakeRand = 0;
 static int __cdecl FakeRand() { return g_fakeRand++ % 100; }   // 0..99 in turn: server roll chance c works (c+1)%
 // fake wheel object: this+8 -> inv; inv+0x25AE item, +0x25BA stone; item+0x34 -> x; x+0x18 -> ref; ref+0x10 = codename
+// item vtable +0x434 = ItemDBID (fake: the 8 bytes at item+0x38); item+0x34 -> x: x+0x58 = lines + 1; stone ref +0x2E0 = kind
+static unsigned __int64 __fastcall FakeDbId(BYTE* self, void*) { return *(unsigned __int64*)(self + 0x38); }
+static void* g_itemVt[300];
 static BYTE* FakeItem(const char* name)
 {
-    BYTE* ref = (BYTE*)calloc(1, 0x300); BYTE* x = (BYTE*)calloc(1, 0x40); BYTE* item = (BYTE*)calloc(1, 0x40);
+    BYTE* ref = (BYTE*)calloc(1, 0x300); BYTE* x = (BYTE*)calloc(1, 0x80); BYTE* item = (BYTE*)calloc(1, 0x40);
+    g_itemVt[0x434 / 4] = (void*)&FakeDbId; *(void***)item = g_itemVt;
     size_t n = strlen(name);
     if (n < 16) { memcpy(ref + 0x14, name, n + 1); *(DWORD*)(ref + 0x28) = 15; }
     else { char* d = _strdup(name); *(char**)(ref + 0x14) = d; *(DWORD*)(ref + 0x28) = (DWORD)n; }
@@ -80,6 +84,7 @@ int main()
     CreateDirectoryA("wheeltest", nullptr);
     CopyFileA("..\\bin\\dbghelp.dll", "wheeltest\\dbghelp.dll", FALSE);
     DeleteFileA("wheeltest\\GS_silk.log");
+    DeleteFileA("wheeltest\\pitytest.txt");
     FILE* ini = nullptr; fopen_s(&ini, "wheeltest\\dbghelp.ini", "w");
     fprintf(ini, "[silk]\nenabled=0\n[sql]\nconn=DRIVER={ODBC Driver 17 for SQL Server};SERVER=127.0.0.1,1;UID=x;PWD=x;\n"
                  "[unique]\nhide_notice=0\n"
@@ -92,6 +97,8 @@ int main()
                  "[wheel:ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD]\nsuccess=100\noptions=MATTR_STR:0\nkeep_lines=0\n"
                  "[wheel:ITEM_CH_BOW_*]\nenabled=0\n"
                  "[wheel:ITEM_SHORT]\nsuccess=0\n"
+                 "[pity]\nfortune_chest=MATTR_STR:8:300:250\nfile=pitytest.txt\n"
+                 "[wheel:ITEM_PITY_*]\nmax_same=0\noptions=\noptions_weapon=\n"
                  "[wheel:ITEM_FULL_*]\nline_count=6\nforce=MATTR_STR, MATTR_STR,MATTR_INT,*,MATTR_CRITICAL\n"
                  "amount_MATTR_STR=max\namount_str=1\namount_int=8\namount_MATTR_HR=3-6\namount_dura=20-30\namount_er=bad\n");
     fclose(ini);
@@ -236,6 +243,69 @@ int main()
         begin1(plain);
         int v7 = 0; for (int i = 0; i < 6000; i++) v7 += value(sobj, nullptr) == 7;
         Check(Near(v7 / 60.0, 50, 2.5), "[wheel] without amount_ -> values_str weights still used");
+    }
+
+    // --- v6.4: pity counter (Wheel of Fortune, 11-line chests; test window 251..300)
+    {
+        auto pityWheel = [&](const char* item, int kind, int lines, unsigned __int64 id) {
+            BYTE* self = (BYTE*)FakeWheel(item, "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD");
+            BYTE* inv = *(BYTE**)(self + 8);
+            BYTE* it = *(BYTE**)(inv + 0x25AE); BYTE* st = *(BYTE**)(inv + 0x25BA);
+            *(unsigned __int64*)(it + 0x38) = id;
+            *(BYTE*)(*(BYTE**)(it + 0x34) + 0x58) = (BYTE)(lines + 1);
+            *(DWORD*)(*(BYTE**)(*(BYTE**)(st + 0x34) + 0x18) + 0x2E0) = (DWORD)kind;
+            return (void*)self;
+        };
+        auto spin = [&](void* w, DWORD key, int lines) {   // returns STR lines of one spin
+            begin1(w); int n = 0;
+            for (int k = 0; k < lines; k++) { memset(str, 0, sizeof(str)); pick(nullptr, nullptr, key, str); n += !strcmp(nameOf(str), "MATTR_STR"); }
+            return n;
+        };
+        const DWORD chest = 0x01030000, head = 0x01010000;
+        int hitAt[64] = {}, worstBefore = 0, maxOther = 0, early = 0, wrongHit = 0, natural7 = 0;
+        for (int i = 0; i < 60; i++) {
+            char nm[40]; sprintf_s(nm, "ITEM_PITY_CHEST_%d", i);
+            void* w = pityWheel(nm, 2, 11, 1000000000000ull + i);
+            for (int s = 1; s <= 301; s++) {
+                int n = spin(w, chest, 11);
+                if (n >= 8) { if (n != 8) wrongHit++; if (s <= 250) early++; hitAt[i] = s; break; }
+                if (n > maxOther) maxOther = n;
+                natural7 += n == 7;
+            }
+        }
+        int inWin = 0, at300 = 0, lo = 999, hi = 0;
+        for (int i = 0; i < 60; i++) { inWin += hitAt[i] >= 251 && hitAt[i] <= 300; at300 += hitAt[i] == 300; if (hitAt[i] < lo) lo = hitAt[i]; if (hitAt[i] > hi) hi = hitAt[i]; }
+        printf("      pity: 60 chests hit at spins %d..%d, %d at 300, max STR without a hit %d (7 seen %d times)\n", lo, hi, at300, maxOther, natural7);
+        Check(inWin == 60 && !early, "every chest hits inside 251..300, none before");
+        Check(wrongHit == 0, "a hit is exactly 8 x MATTR_STR (never 9, 10, 11)");
+        Check(maxOther <= 7 && natural7 > 0, "without a hit at most 7 STR (fake picks STR 20%: natural 8+ is blocked)");
+        int firstHalf = 0; for (int i = 0; i < 60; i++) firstHalf += hitAt[i] <= 275;
+        Check(firstHalf >= 18 && firstHalf <= 42, "hits spread over the window (about half by 275)");
+        // the file holds the count; editing it moves the counter (read every spin)
+        void* w = pityWheel("ITEM_PITY_CHEST_X", 2, 11, 777ull);
+        for (int s = 0; s < 10; s++) spin(w, chest, 11);
+        auto countOf = [&](unsigned __int64 id) {
+            FILE* pf = nullptr; int found = -1; fopen_s(&pf, "wheeltest\\pitytest.txt", "r");
+            if (pf) { unsigned __int64 k; int n; while (fscanf_s(pf, "%I64u %d", &k, &n) == 2) if (k == id) found = n; fclose(pf); }
+            return found;
+        };
+        Check(countOf(777) == 10 && countOf(1000000000000ull) == 0, "file: 10 spins -> 10; a chest after its hit -> 0");
+        {
+            FILE* pf = nullptr; fopen_s(&pf, "wheeltest\\pitytest.txt", "a"); fprintf(pf, "888 299\r\n"); fclose(pf);
+            void* w8 = pityWheel("ITEM_PITY_CHEST_Y", 2, 11, 888ull);
+            Check(spin(w8, chest, 11) == 8 && countOf(888) == 0, "file says 299 (restart / other GameServer) -> spin 300 is the hit, back to 0");
+        }
+        void* hd = pityWheel("ITEM_PITY_HEAD", 2, 11, 999ull);  spin(hd, head, 11);
+        void* fa = pityWheel("ITEM_PITY_CHEST_F", 1, 11, 1001ull); spin(fa, chest, 11);
+        void* ten = pityWheel("ITEM_PITY_CHEST_T", 2, 10, 1002ull); spin(ten, chest, 10);
+        void* noid = pityWheel("ITEM_PITY_CHEST_N", 2, 11, 0ull);
+        int nmax = 0; for (int s = 0; s < 400; s++) { int n = spin(noid, chest, 11); if (n > nmax) nmax = n; }
+        Check(countOf(999) < 0 && countOf(1001) < 0 && countOf(1002) < 0, "head / Wheel of Fate / 10-line chest -> not counted");
+        Check(countOf(0) < 0 && nmax <= 7, "chest without an ItemDBID -> not counted, still at most 7 STR");
+        int nat8 = 0; void* hf = pityWheel("ITEM_PITY_HEAD2", 2, 11, 1003ull);
+        for (int s = 0; s < 20000; s++) nat8 += spin(hf, head, 11) >= 8;
+        printf("      head piece (not in the rule): 8+ STR %d times in 20000 spins (natural)\n", nat8);
+        Check(nat8 > 0, "items outside the rule keep the server's own rolls (8+ STR can come)");
     }
 
     printf(fails ? "\nFAILED (%d)\n" : "\nALL OK\n", fails);

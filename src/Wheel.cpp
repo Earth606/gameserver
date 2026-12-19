@@ -49,6 +49,20 @@
 //                             ;   also covers MATTR_STR_SET). Codename beats FourCC, both beat values_.
 //     The server calls, per line: option pick (0x5ED9D2), lookup by name (0x90CCE0), value (0x5EDA2D), so the value
 //     hook knows the line's option. The one-line wheel (0x5EDB4A) has no pick: only FourCC amount_ keys work there.
+// v6.4 pity counter, Wheel of Fortune only ([pity] fortune_chest=MATTR_STR:8:30000[:25000]):
+//   Wheel kind = stone ref +0x2E0 (Param3: 1 Fate, 2 Fortune, 3 one line), read at 0x5ED8E7 (mov eax,[eax+2E0]).
+//   Lines of the item = (item+0x34)->+0x58 - 1 (MagParamNum, FUN_0054ab90: 0x54AB90 mov eax,[ecx+34] / mov al,[eax+58]).
+//   Item key = vtable +0x434 of the wheeled item (inv+0x25AE) = ItemDBID (_Items.ID64): the server reads it from the
+//   same pointer at 0x5EC76D (mov eax,[edx+434] / mov ecx,esi), sets it from the DB ("Setting Item DBID is 0!",
+//   vf+0x430) and checks it against query results ("ItemDBID is different"). All three are checked byte by byte at
+//   start; any difference = pity off ("Wheel pity NOT installed").
+//   Only Fortune spins on a chest (TypeID4 3 of an armor TypeID3) with fortune_chest_lines lines (11) count.
+//   Spin n: n >= guarantee -> hit; n > start -> hit with 1/(guarantee - n + 1) (= even over start+1..guarantee);
+//   else no hit. A hit gives exactly N lines of the option (random positions), the other lines the usual pick
+//   without that option, then the counter goes to 0. No hit: the option is held to at most N-1 lines, so N or
+//   more only ever comes from a hit. Values are not touched. Counters: text file "ID64 count" per line
+//   ([pity] file=, default wheel_pity.txt next to dbghelp.ini), read and replaced under a lock file on every
+//   counted spin, so a restart or another GameServer using the same file keeps the count.
 // Success roll: 0x5E7913 (call rand / cdq / mov ecx,100 / idiv / cmp edx,[esp+14] / jle 0x5E79A5) is replaced by
 // push esi / push [esp+18] / call WheelSuccess (stdcall) / test eax,eax / jnz 0x5E79A5 / nop.
 // Item: this+8 -> +0x25AE wheeled item, +0x25BA stone; item+0x34 -> +0x18 = ref; ref+0x10 = codename (std::string).
@@ -90,7 +104,10 @@ struct WheelCfg {
 };
 struct WheelItemCfg { char name[64]; int len; bool prefix; WheelCfg* cfg; };
 struct WheelAll { WheelCfg* base; WheelItemCfg item[128]; int nItem; };
-static WheelAll* volatile g_wheel = nullptr;       // swapped whole on reload (old copies are kept: small, rare)
+static WheelAll* volatile g_wheel = nullptr;
+struct PityCfg { bool on; char opt[48]; int need, guarantee, start, lines; char file[MAX_PATH]; };
+static PityCfg* volatile g_pity = nullptr;          // swapped whole on reload (old copies kept)
+static bool g_pityBytesOk = false;       // swapped whole on reload (old copies are kept: small, rare)
 static WheelCfg* g_wcur = nullptr;                 // config of the wheel being rolled now (game thread)
 static char g_wcurName[64] = "";                   // its [wheel:...] section, "" = [wheel]
 static const char* kGradeName[5] = { "?", "normal", "magic", "rare", "legend" };
@@ -103,6 +120,60 @@ static DWORD WheelRand()                           // xorshift32 (game thread)
     return g_wrng;
 }
 static DWORD WheelRange(DWORD n) { return n ? (DWORD)(((unsigned __int64)WheelRand() * n) >> 32) : 0; }  // 0..n-1
+
+// -- pity counter file: one "ID64 count" per line, replaced whole under <file>.lock (all GameServers may share it)
+static bool PityFileBump(const char* file, unsigned __int64 id, int guarantee, int start, int& spin, bool& hit, char* err, size_t errCap)
+{
+    char lockName[MAX_PATH + 8], tmpName[MAX_PATH + 8];
+    _snprintf_s(lockName, _TRUNCATE, "%s.lock", file);
+    _snprintf_s(tmpName, _TRUNCATE, "%s.tmp%lu", file, GetCurrentProcessId());
+    HANDLE lk = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 100 && lk == INVALID_HANDLE_VALUE; i++) {   // up to ~1 s
+        lk = CreateFileA(lockName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (lk == INVALID_HANDLE_VALUE) Sleep(10);
+    }
+    if (lk == INVALID_HANDLE_VALUE) { _snprintf_s(err, errCap, _TRUNCATE, "lock file busy or not writable (%lu)", GetLastError()); return false; }
+    char* data = nullptr; DWORD size = 0;
+    HANDLE f = CreateFileA(file, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        size = GetFileSize(f, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 64 * 1024 * 1024) { CloseHandle(f); CloseHandle(lk); _snprintf_s(err, errCap, _TRUNCATE, "file too big"); return false; }
+        data = (char*)malloc(size + 1);
+        DWORD got = 0;
+        if (!data || !ReadFile(f, data, size, &got, nullptr) || got != size) { CloseHandle(f); CloseHandle(lk); free(data); _snprintf_s(err, errCap, _TRUNCATE, "read failed"); return false; }
+        data[size] = 0;
+        CloseHandle(f);
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        DWORD e = GetLastError(); CloseHandle(lk); _snprintf_s(err, errCap, _TRUNCATE, "cannot open (%lu)", e); return false;
+    }
+    size_t cap = size + 64; char* out = (char*)malloc(cap); size_t len = 0;
+    if (!out) { free(data); CloseHandle(lk); _snprintf_s(err, errCap, _TRUNCATE, "out of memory"); return false; }
+    int old = 0; bool found = false;
+    char* ctx = nullptr;
+    for (char* ln = data ? strtok_s(data, "\r\n", &ctx) : nullptr; ln; ln = strtok_s(nullptr, "\r\n", &ctx)) {
+        unsigned __int64 k = 0; int n = 0;
+        if (sscanf_s(ln, "%I64u %d", &k, &n) != 2) continue;          // junk lines dropped
+        if (k == id) { if (!found) { old = n; found = true; } continue; }
+        len += _snprintf_s(out + len, cap - len, _TRUNCATE, "%I64u %d\r\n", k, n);
+    }
+    free(data);
+    spin = (old < 0 ? 0 : old) + 1;
+    hit = spin >= guarantee || (spin > start && WheelRange((DWORD)(guarantee - spin + 1)) == 0);
+    len += _snprintf_s(out + len, cap - len, _TRUNCATE, "%I64u %d\r\n", id, hit ? 0 : spin);
+    bool ok = false;
+    HANDLE w = CreateFileA(tmpName, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (w != INVALID_HANDLE_VALUE) {
+        DWORD put = 0;
+        ok = WriteFile(w, out, (DWORD)len, &put, nullptr) && put == len && FlushFileBuffers(w);
+        CloseHandle(w);
+        ok = ok && MoveFileExA(tmpName, file, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if (!ok) DeleteFileA(tmpName);
+    }
+    if (!ok) _snprintf_s(err, errCap, _TRUNCATE, "write failed (%lu)", GetLastError());
+    free(out);
+    CloseHandle(lk);
+    return ok;
+}
 
 static bool g_wheelHooked = false;
 static int ParseInts(const char* s, int* out, int max)
@@ -303,6 +374,45 @@ static void WheelLoadSettings(const char* ini, bool first)
         if (!ic->enabled) Log("%s: [%s] = server's own (enabled=0)", tag, s);
         else Log("%s: [%s]%s", tag, s, len ? line : " (no keys: same as [wheel])");
     }
+    // [pity]
+    PityCfg* pc = (PityCfg*)calloc(1, sizeof(PityCfg));
+    if (pc) {
+        char buf[512];
+        pc->lines = 11;
+        if (WKey("pity", "fortune_chest_lines", buf, sizeof(buf), ini) && buf[0]) {
+            int n = atoi(buf);
+            if (n >= 1 && n <= 12) pc->lines = n; else Log("Wheel pity: fortune_chest_lines=%s ignored (1 to 12)", buf);
+        }
+        GetPrivateProfileStringA("pity", "file", "", buf, sizeof(buf), ini);
+        if (!buf[0]) strcpy_s(buf, "wheel_pity.txt");
+        if (buf[0] == '\\' || (buf[0] && buf[1] == ':')) strncpy_s(pc->file, buf, _TRUNCATE);
+        else {
+            char dir[MAX_PATH]; strncpy_s(dir, ini, _TRUNCATE);
+            char* sl = strrchr(dir, '\\'); if (sl) sl[1] = 0; else dir[0] = 0;
+            _snprintf_s(pc->file, _TRUNCATE, "%s%s", dir, buf);
+        }
+        if (WKey("pity", "fortune_chest", buf, sizeof(buf), ini) && buf[0]) {
+            char v[512]; strncpy_s(v, buf, _TRUNCATE);
+            char* f[4] = {}; int nf = 0; char* ctx = nullptr;
+            for (char* tk = strtok_s(v, ": \t", &ctx); tk && nf < 4; tk = strtok_s(nullptr, ": \t", &ctx)) f[nf++] = tk;
+            int need = nf > 1 ? atoi(f[1]) : 0, g = nf > 2 ? atoi(f[2]) : 0;
+            int st = nf > 3 ? atoi(f[3]) : g - g / 6;
+            if (nf < 3 || need < 1 || need > pc->lines || g < 1 || st < 0 || st >= g)
+                Log("Wheel pity: fortune_chest=%s ignored (OPTION:lines:guarantee[:start], lines 1..%d, start below guarantee)", buf, pc->lines);
+            else {
+                strncpy_s(pc->opt, f[0], _TRUNCATE); _strupr_s(pc->opt);
+                pc->need = need; pc->guarantee = g; pc->start = st; pc->on = true;
+            }
+        }
+        if (pc->on && !g_pityBytesOk && g_wheelHooked)
+            Log("Wheel pity: OFF (this exe failed the pity byte checks)");
+        else if (pc->on)
+            Log("Settings%s: pity = Wheel of Fortune on %d-line chests: exactly %d x %s guaranteed at spin %d, chance rising from spin %d; "
+                "before that at most %d x %s; counters in %s", first ? "" : " reloaded", pc->lines, pc->need, pc->opt, pc->guarantee,
+                pc->start + 1, pc->need - 1, pc->opt, pc->file);
+        else Log("Settings%s: pity = off (no [pity] fortune_chest)", first ? "" : " reloaded");
+        InterlockedExchangePointer((void* volatile*)&g_pity, pc);
+    }
     WheelAll* old = (WheelAll*)InterlockedExchangePointer((void* volatile*)&g_wheel, a);
     (void)old;   // kept: the game thread may still be reading it
     WheelApplyKeep();
@@ -399,9 +509,66 @@ static WheelCfg* WheelMatch(void* self, char* secOut, size_t secCap)   // wheele
     return a->base;
 }
 
+// -- pity state of the spin being rolled now (game thread)
+static struct {
+    bool fortune; int lines; unsigned __int64 id; bool idOk;   // read at the wheel's entry
+    bool decided, active, hit; int spin, have; bool at[12]; PityCfg* cfg;
+} g_ps;
+
+static int WheelPart(DWORD key);
+static bool PityRead(void* self)                    // stone kind, item lines, ItemDBID (offsets checked at start)
+{
+    __try {
+        BYTE* inv = *(BYTE**)((BYTE*)self + 8);
+        BYTE* item = *(BYTE**)(inv + 0x25AE); BYTE* stone = *(BYTE**)(inv + 0x25BA);
+        if (!item || !stone) return false;
+        BYTE* sref = *(BYTE**)(*(BYTE**)(stone + 0x34) + 0x18);
+        g_ps.fortune = sref && (char)*(DWORD*)(sref + 0x2E0) == 2;
+        BYTE mag = *(BYTE*)(*(BYTE**)(item + 0x34) + 0x58);
+        g_ps.lines = mag ? mag - 1 : 0;
+        if (g_ps.fortune) {
+            typedef unsigned __int64 (__thiscall* DbIdFn)(void*);
+            g_ps.id = (*(DbIdFn*)(*(BYTE**)item + 0x434))(item);
+            g_ps.idOk = true;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_ps.fortune = false; return false; }
+}
+
+static void PityDecide(DWORD key)                   // first line of the spin: the item part is known now
+{
+    g_ps.decided = true;
+    PityCfg* p = g_pity;
+    if (!p || !p->on || !g_pityBytesOk || !g_ps.fortune || WheelPart(key) != 2 || ((key >> 16) & 0xFF) != 3 || g_ps.lines != p->lines) return;
+    g_ps.cfg = p; g_ps.active = true;
+    if (!g_ps.idOk || !g_ps.id) {
+        QueueLog("Wheel pity: chest without an ItemDBID (%I64u): not counted, at most %d x %s", g_ps.id, p->need - 1, p->opt);
+        return;
+    }
+    char err[96] = "";
+    if (!PityFileBump(p->file, g_ps.id, p->guarantee, p->start, g_ps.spin, g_ps.hit, err, sizeof(err))) {
+        g_ps.hit = false;
+        QueueLog("Wheel pity: item %I64u: counter file %s: %s -> spin not counted, at most %d x %s", g_ps.id, p->file, err, p->need - 1, p->opt);
+        return;
+    }
+    if (g_ps.hit) {                                 // which lines get the option: need of lines, at random
+        int idx[12]; for (int i = 0; i < 12; i++) idx[i] = i;
+        for (int i = 0; i < p->need; i++) { int j = i + (int)WheelRange((DWORD)(p->lines - i)); int x = idx[i]; idx[i] = idx[j]; idx[j] = x; g_ps.at[idx[i]] = true; }
+    }
+    QueueLog("Wheel pity: item %I64u spin %d of %d -> %s", g_ps.id, g_ps.spin, p->guarantee,
+             g_ps.hit ? "HIT: forced the lines below, counter back to 0" : (g_ps.spin > p->start ? "no hit (window)" : "no hit"));
+    if (g_ps.hit) {
+        char l[64]; int n = 0;
+        for (int i = 0; i < p->lines; i++) if (g_ps.at[i]) n += _snprintf_s(l + n, sizeof(l) - n, _TRUNCATE, "%s%d", n ? "," : "", i + 1);
+        QueueLog("Wheel pity: item %I64u: %d x %s on lines %s", g_ps.id, p->need, p->opt, l);
+    }
+}
+
 static void __cdecl WheelBegin(void* self)
 {
     g_wpickN = 0; g_wline = 0; g_wlast[0] = 0;
+    memset(&g_ps, 0, sizeof(g_ps));
+    if (g_pityBytesOk && g_pity && g_pity->on) PityRead(self);
     g_wcur = WheelMatch(self, g_wcurName, sizeof(g_wcurName));
     if (g_wcur) WheelSetKeep(g_wcur->enabled ? g_wcur->keepLines : 1);
     if (g_wcur && g_wcur->log) {
@@ -451,7 +618,7 @@ static void WheelNotePick(const char* s)           // counts it for max_same; th
     if (i < 16) g_wpick[i].n++;
 }
 
-static void __fastcall WheelPick(void* mgr, void* edx, DWORD key, void* name)
+static void WheelPickInner(void* mgr, void* edx, DWORD key, void* name)
 {
     WheelCfg* c = WheelCur();
     ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
@@ -491,6 +658,40 @@ static void __fastcall WheelPick(void* mgr, void* edx, DWORD key, void* name)
     WheelNotePick(s);
     if (c->log) QueueLog("Wheel: line option %s (%d pick%s%s)", s, tries, tries == 1 ? "" : "s",
                          kept ? ", nothing else allowed for this item: kept" : "");
+}
+
+static void __fastcall WheelPick(void* mgr, void* edx, DWORD key, void* name)
+{
+    int line = g_wline;
+    if (!g_ps.decided) PityDecide(key);
+    if (!g_ps.active) { WheelPickInner(mgr, edx, key, name); return; }
+    PityCfg* p = g_ps.cfg;
+    if (g_ps.hit && line < 12 && g_ps.at[line]) {   // a forced line
+        g_wline = line + 1;
+        int tries = 1;
+        ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
+        for (; tries < 5000 && _stricmp(WheelStr(name), p->opt) != 0; tries++) ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
+        if (_stricmp(WheelStr(name), p->opt) == 0) g_ps.have++;
+        else QueueLog("Wheel pity: %s not possible on this chest (DB weights), line %d stays %s", p->opt, line + 1, WheelStr(name));
+        WheelNotePick(WheelStr(name));
+        return;
+    }
+    // any other line: the usual pick, but not the option once it may not come again
+    bool allowed = !g_ps.hit && g_ps.have < p->need - 1;
+    struct { char name[48]; int n; } snap[16]; int snapN = g_wpickN;
+    memcpy(snap, g_wpick, sizeof(snap));
+    for (int i = 0; i < 200; i++) {
+        memcpy(g_wpick, snap, sizeof(snap)); g_wpickN = snapN; g_wline = line;
+        WheelPickInner(mgr, edx, key, name);
+        if (allowed || _stricmp(WheelStr(name), p->opt) != 0) break;
+    }
+    if (!allowed && _stricmp(WheelStr(name), p->opt) == 0) {   // the usual rules only give the option: server pick without it
+        for (int i = 0; i < 5000 && _stricmp(WheelStr(name), p->opt) == 0; i++) ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
+        memcpy(g_wpick, snap, sizeof(snap)); g_wpickN = snapN;
+        WheelNotePick(WheelStr(name));
+    }
+    g_wline = line + 1;
+    if (_stricmp(WheelStr(name), p->opt) == 0) g_ps.have++;
 }
 
 static void FourCC(DWORD v, char* out)   // 0x737472 -> "str"
@@ -610,6 +811,11 @@ static void InstallWheel()
     *q++ = 0x90;
     ok = PatchBytes(kWheelRoll, r, 19) && ok;
     g_wheelHooked = ok;
+    static const BYTE pk1[8] = { 0x8B, 0x80, 0xE0, 0x02, 0x00, 0x00, 0x3C, 0x01 };   // 0x5ED8E7 stone ref +0x2E0 (Param3), cmp al,1
+    static const BYTE pk2[8] = { 0x8B, 0x82, 0x34, 0x04, 0x00, 0x00, 0x8B, 0xCE };   // 0x5EC76D wheeled item vf+0x434 (ItemDBID)
+    static const BYTE pk3[6] = { 0x8B, 0x41, 0x34, 0x8A, 0x40, 0x58 };               // 0x54AB90 lines = (item+0x34)->+0x58 - 1
+    g_pityBytesOk = ok && memcmp((void*)0x5ED8E7, pk1, 8) == 0 && memcmp((void*)0x5EC76D, pk2, 8) == 0 && memcmp((void*)0x54AB90, pk3, 6) == 0;
+    if (ok && !g_pityBytesOk) Log("Wheel pity NOT installed: unexpected bytes at 0x5ED8E7 / 0x5EC76D / 0x54AB90 (pity stays off)");
     WheelApplyKeep();
     Log(ok ? "Wheel hooked (entry 0x005ED810, success roll 0x005E7913, keep rule 0x005ED926, line count 0x%08X, option 0x%08X, value 0x%08X / 0x%08X)"
            : "Wheel rates: patch FAILED at one of 0x%08X 0x%08X 0x%08X 0x%08X", kWheelCountCall, kWheelPickCall, kWheelValue1, kWheelValue2);

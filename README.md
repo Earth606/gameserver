@@ -1,7 +1,7 @@
 ﻿# GameServer DLL (dbghelp.dll proxy for SR_GameServer.exe)
 
 Loaded by SR_GameServer.exe as `dbghelp.dll` (calls forwarded to the system dbghelp, see `src/forwards.h`).
-Current version: **v6.3**.
+Current version: **v6.4**.
 
 | File | What it does |
 |---|---|
@@ -26,7 +26,7 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v6.3 (v6.2 + wheel `line_count`, `force` and `amount_<OPTION>` for full control of the lines, blues and their amounts, see docs/wheel_rates.md), MD5 `9B29152439A70E16F6EA0B353A4EC20D`.
+`release/dbghelp.dll` = v6.4 (v6.3 + `[pity]`: Wheel of Fortune pity counter for 11-line chests by ItemDBID, see docs/wheel_rates.md), MD5 `76C045C297F75B61A7252454664DE2B8`.
 `release/dbghelp.ini` = the ONE settings file, every key with comments (set `conn=` to your read-only SQL login; the real one is never in this repo).
 Copy both next to SR_GameServer.exe (GS1-GS4), remove the old `GS_silk.ini`, and restart. v5.8 reads `dbghelp.ini`; without it, it falls back to an old `GS_silk.ini` and logs `(old name: rename it to dbghelp.ini)`.
 The log then shows `CTF team installed (v5.4, ...); CTF end left to Vanguard + SQL`.
