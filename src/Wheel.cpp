@@ -37,6 +37,18 @@
 //     [wheel:CODENAME]        ; special rates for one item: any [wheel] key, the rest comes from [wheel].
 //                             ;   CODENAME = the wheeled item or the wheel stone; NAME_* matches every codename
 //                             ;   starting with NAME_. Wheeled item beats stone; exact beats *, longer * beats shorter.
+// v6.3 (full control of the result):
+//     line_count=             ; Wheel of Fate: exactly this many lines (2..11), the lines_ tables are not used
+//     force=                  ; the option of each line in order, e.g. force=MATTR_STR,MATTR_STR,MATTR_INT,*
+//                             ;   (* = picked as usual). A forced option is used even if max_same / options= say no.
+//                             ;   An option the item part can't have (e.g. MATTR_CRITICAL on armor) is logged and
+//                             ;   that line is picked as usual.
+//     amount_<OPTION>=        ; the value of that option: a number (used as it is), max / min (highest / lowest
+//                             ;   of the server's list for the item's degree), or a-b (a server value between a and
+//                             ;   b, even pick). OPTION = codename (amount_MATTR_STR=8) or FourCC (amount_str=8:
+//                             ;   also covers MATTR_STR_SET). Codename beats FourCC, both beat values_.
+//     The server calls, per line: option pick (0x5ED9D2), lookup by name (0x90CCE0), value (0x5EDA2D), so the value
+//     hook knows the line's option. The one-line wheel (0x5EDB4A) has no pick: only FourCC amount_ keys work there.
 // Success roll: 0x5E7913 (call rand / cdq / mov ecx,100 / idiv / cmp edx,[esp+14] / jle 0x5E79A5) is replaced by
 // push esi / push [esp+18] / call WheelSuccess (stdcall) / test eax,eax / jnz 0x5E79A5 / nop.
 // Item: this+8 -> +0x25AE wheeled item, +0x25BA stone; item+0x34 -> +0x18 = ref; ref+0x10 = codename (std::string).
@@ -61,6 +73,7 @@ static const DWORD kGameRand       = 0x00C72EB7;   // CRT rand() of the exe
 struct WheelOpt { char name[48]; int rate; };
 struct WheelFcc { char fcc[8]; int n; int w[16]; };
 struct WheelOptSet { WheelOpt opt[48]; int n; };
+struct WheelAmt { char key[48]; bool isName; int mode, a, b; };   // mode 1 fixed a, 2 max, 3 min, 4 range a..b
 static const char* kPartName[5] = { "options", "options_weapon", "options_armor", "options_shield", "options_accessory" };
 struct WheelCfg {
     bool enabled;
@@ -71,6 +84,9 @@ struct WheelCfg {
     WheelFcc fcc[16]; int nFcc;                    // values_<fourcc>=
     bool log;
     int  success;                                  // basis points 0..10000, -1 = server
+    int  lineCount;                                // line_count= (0 = off)
+    char force[12][48]; int nForce;                // force= ("*" = as usual)
+    WheelAmt amt[32]; int nAmt;                    // amount_<OPTION>=
 };
 struct WheelItemCfg { char name[64]; int len; bool prefix; WheelCfg* cfg; };
 struct WheelAll { WheelCfg* base; WheelItemCfg item[128]; int nItem; };
@@ -178,6 +194,49 @@ static void WheelParse(WheelCfg* c, const char* ini, const char* sec, char* line
         strcpy_s(e.fcc, f); memcpy(e.w, w, sizeof(w)); e.n = n;
         WADD(" %s=%s", k, buf);
     }
+    for (const char* k = keysBuf; kn && *k; k += strlen(k) + 1) {
+        if (_strnicmp(k, "amount_", 7) != 0 || !k[7]) continue;
+        GetPrivateProfileStringA(sec, k, "", buf, sizeof(buf), ini);
+        char key[48]; strncpy_s(key, k + 7, _TRUNCATE);
+        bool isName = strlen(key) > 4 || strchr(key, '_') != nullptr;
+        if (isName) _strupr_s(key); else _strlwr_s(key);
+        int i = 0;
+        for (; i < c->nAmt; i++) if (_stricmp(c->amt[i].key, key) == 0) break;
+        char v[64]; strncpy_s(v, buf, _TRUNCATE);
+        for (char* q = v; *q; q++) if (*q == ' ' || *q == '\t') { memmove(q, q + 1, strlen(q)); q--; }
+        WheelAmt e = {}; strcpy_s(e.key, key); e.isName = isName;
+        const char* dash = strchr(v + 1, '-');
+        if (!v[0]) e.mode = 0;
+        else if (_stricmp(v, "max") == 0) e.mode = 2;
+        else if (_stricmp(v, "min") == 0) e.mode = 3;
+        else if (dash && isdigit((BYTE)v[0]) && isdigit((BYTE)dash[1])) { e.mode = 4; e.a = atoi(v); e.b = atoi(dash + 1); if (e.a > e.b) { int x = e.a; e.a = e.b; e.b = x; } }
+        else if (isdigit((BYTE)v[0])) { e.mode = 1; e.a = atoi(v); }
+        else { Log("Wheel [%s]: %s=%s ignored (a number, max, min or a-b)", sec, k, buf); continue; }
+        if (!e.mode) {                             // empty: back to values_ / the server for this option
+            if (i < c->nAmt) { c->amt[i] = c->amt[c->nAmt - 1]; c->nAmt--; }
+            continue;
+        }
+        if (i == c->nAmt) { if (c->nAmt >= 32) { Log("Wheel [%s]: more than 32 amount_ keys, %s ignored", sec, k); continue; } c->nAmt++; }
+        c->amt[i] = e;
+        WADD(" amount_%s=%s", key, v);
+    }
+    if (WKey(sec, "line_count", buf, sizeof(buf), ini)) {
+        int n = buf[0] ? atoi(buf) : 0;
+        if (n && (n < 2 || n > 11)) Log("Wheel [%s]: line_count=%s ignored (2 to 11, empty = off)", sec, buf);
+        else { c->lineCount = n; if (n) WADD(" line_count=%d", n); }
+    }
+    if (WKey(sec, "force", buf, sizeof(buf), ini)) {
+        c->nForce = 0;
+        char* ctx = nullptr;
+        for (char* tk = strtok_s(buf, ", \t", &ctx); tk && c->nForce < 12; tk = strtok_s(nullptr, ", \t", &ctx)) {
+            strncpy_s(c->force[c->nForce], tk, _TRUNCATE); _strupr_s(c->force[c->nForce]);
+            c->nForce++;
+        }
+        if (c->nForce) {
+            WADD(" force=");
+            for (int i = 0; i < c->nForce; i++) WADD("%s%s", i ? "," : "", c->force[i]);
+        }
+    }
     if (WKey(sec, "log", buf, sizeof(buf), ini)) c->log = atoi(buf) != 0;
     if (WKey(sec, "enabled", buf, sizeof(buf), ini)) c->enabled = !buf[0] || atoi(buf) != 0;
     if (WKey(sec, "max_same", buf, sizeof(buf), ini)) {
@@ -266,6 +325,10 @@ static BYTE __fastcall WheelCount(void* mgr, void* edx, int tier, int rarity)
         grade = c->gradeOf[seal];
         if (grade == 1) rarity = 0; else { tier = grade - 2; rarity = 1; }   // the server's table for that grade
     }
+    if (c && c->enabled && c->lineCount) {
+        if (c->log) QueueLog("Wheel of Fate: %s item -> %d lines (line_count)", grade >= 1 && grade <= 4 ? kGradeName[grade] : "?", c->lineCount);
+        return (BYTE)c->lineCount;
+    }
     if (!c || !c->enabled || grade < 1 || grade > 4 || !c->hasLines[grade]) {
         BYTE n = ((WheelCountFn)kWheelCountFn)(mgr, edx, tier, rarity);
         if (c && c->log) QueueLog("Wheel of Fate: %s item -> %u lines (server table)", grade >= 1 && grade <= 4 ? kGradeName[grade] : "?", n);
@@ -289,6 +352,8 @@ static const char* WheelStr(void* s)
 // options picked on the item being wheeled now (reset at the wheel's entry, game thread)
 static struct { char name[48]; int n; } g_wpick[16];
 static int g_wpickN = 0;
+static int g_wline = 0;                            // lines picked so far on this wheel
+static char g_wlast[48] = "";                      // the option of the line being rolled now ("" = not known)
 static const char* WheelItemName(void* self, DWORD slot)   // slot 0x25AE wheeled item, 0x25BA stone
 {
     __try {
@@ -336,7 +401,7 @@ static WheelCfg* WheelMatch(void* self, char* secOut, size_t secCap)   // wheele
 
 static void __cdecl WheelBegin(void* self)
 {
-    g_wpickN = 0;
+    g_wpickN = 0; g_wline = 0; g_wlast[0] = 0;
     g_wcur = WheelMatch(self, g_wcurName, sizeof(g_wcurName));
     if (g_wcur) WheelSetKeep(g_wcur->enabled ? g_wcur->keepLines : 1);
     if (g_wcur && g_wcur->log) {
@@ -377,13 +442,36 @@ static int WheelSame(const char* s)
     return 0;
 }
 
+static void WheelNotePick(const char* s)           // counts it for max_same; the value hook reads g_wlast
+{
+    strncpy_s(g_wlast, s, _TRUNCATE);
+    int i = 0;
+    for (; i < g_wpickN; i++) if (_stricmp(g_wpick[i].name, s) == 0) break;
+    if (i == g_wpickN && g_wpickN < 16) { strncpy_s(g_wpick[i].name, s, _TRUNCATE); g_wpick[i].n = 0; g_wpickN++; }
+    if (i < 16) g_wpick[i].n++;
+}
+
 static void __fastcall WheelPick(void* mgr, void* edx, DWORD key, void* name)
 {
     WheelCfg* c = WheelCur();
     ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
+    int line = g_wline++;
+    if (c && c->enabled && line < c->nForce && strcmp(c->force[line], "*") != 0) {
+        const char* want = c->force[line];
+        int tries = 1;
+        for (; tries <= 5000 && _stricmp(WheelStr(name), want) != 0; tries++)
+            ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
+        if (_stricmp(WheelStr(name), want) == 0) {
+            WheelNotePick(WheelStr(name));
+            if (c->log) QueueLog("Wheel: line %d option %s (force, %d pick%s)", line + 1, want, tries, tries == 1 ? "" : "s");
+            return;
+        }
+        QueueLog("Wheel: line %d: force %s not possible for this item part, picked as usual", line + 1, want);
+    }
     int part = WheelPart(key);
     bool rates = c && c->enabled && (c->set[0].n || (part && c->set[part].n));
     if (!c || !c->enabled || (!rates && !c->maxSame)) {
+        WheelNotePick(WheelStr(name));
         if (c && c->log) QueueLog("Wheel: line option %s (server weights)", WheelStr(name));
         return;
     }
@@ -400,10 +488,7 @@ static void __fastcall WheelPick(void* mgr, void* edx, DWORD key, void* name)
         ((WheelPickFn)kWheelPickFn)(mgr, edx, key, name);
     }
     const char* s = WheelStr(name);
-    int i = 0;
-    for (; i < g_wpickN; i++) if (_stricmp(g_wpick[i].name, s) == 0) break;
-    if (i == g_wpickN && g_wpickN < 16) { strncpy_s(g_wpick[i].name, s, _TRUNCATE); g_wpick[i].n = 0; g_wpickN++; }
-    if (i < 16) g_wpick[i].n++;
+    WheelNotePick(s);
     if (c->log) QueueLog("Wheel: line option %s (%d pick%s%s)", s, tries, tries == 1 ? "" : "s",
                          kept ? ", nothing else allowed for this item: kept" : "");
 }
@@ -420,6 +505,33 @@ static DWORD __fastcall WheelValue(void* obj, void* edx)
     WheelCfg* c = WheelCur();
     DWORD* o = (DWORD*)obj;
     WheelValueFn orig = *(WheelValueFn*)(o[0] + 8);
+    char opt[48]; strcpy_s(opt, g_wlast); g_wlast[0] = 0;   // a value call without a pick before it (one-line wheel): ""
+    if (c && c->enabled && c->nAmt && o[0] == kValueListVt) {
+        char f[8]; FourCC(o[1], f);
+        const WheelAmt* am = nullptr;
+        if (opt[0]) for (int i = 0; i < c->nAmt; i++) if (c->amt[i].isName && _stricmp(c->amt[i].key, opt) == 0) { am = &c->amt[i]; break; }
+        if (!am) for (int i = 0; i < c->nAmt; i++) if (!c->amt[i].isName && strcmp(c->amt[i].key, f) == 0) { am = &c->amt[i]; break; }
+        if (am) {
+            DWORD* b = (DWORD*)o[5]; DWORD* e = (DWORD*)o[6];
+            int n = (b && e > b) ? (int)(e - b) : 0;
+            DWORD v = 0; bool ok = true;
+            if (am->mode == 1) v = (DWORD)am->a;
+            else if (n <= 0) ok = false;
+            else if (am->mode == 2 || am->mode == 3) {
+                v = b[0];
+                for (int i = 1; i < n; i++) if (am->mode == 2 ? b[i] > v : b[i] < v) v = b[i];
+            } else {
+                DWORD in[64]; int m = 0;
+                for (int i = 0; i < n && m < 64; i++) if ((int)b[i] >= am->a && (int)b[i] <= am->b) in[m++] = b[i];
+                if (m) v = in[WheelRange((DWORD)m)];
+                else v = (DWORD)(am->a + (int)WheelRange((DWORD)(am->b - am->a + 1)));   // none in the list: any number
+            }
+            if (ok) {
+                if (c->log) QueueLog("Wheel: line value %lu (%s, amount_%s)", v, opt[0] ? opt : f, am->key);
+                return v;
+            }
+        }
+    }
     if (!c || !c->enabled || o[0] != kValueListVt || (!c->nVals && !c->nFcc)) {
         DWORD v = orig(obj, edx);
         if (c && c->log) QueueLog("Wheel: line value %lu (server)", v);

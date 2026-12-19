@@ -91,7 +91,9 @@ int main()
                  "[wheel:ITEM_CH_SWORD_11_A_RARE]\nlines_legend=0,10000\n"
                  "[wheel:ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_N_HOLD]\nsuccess=100\noptions=MATTR_STR:0\nkeep_lines=0\n"
                  "[wheel:ITEM_CH_BOW_*]\nenabled=0\n"
-                 "[wheel:ITEM_SHORT]\nsuccess=0\n");
+                 "[wheel:ITEM_SHORT]\nsuccess=0\n"
+                 "[wheel:ITEM_FULL_*]\nline_count=6\nforce=MATTR_STR, MATTR_STR,MATTR_INT,*,MATTR_CRITICAL\n"
+                 "amount_MATTR_STR=max\namount_str=1\namount_int=8\namount_MATTR_HR=3-6\namount_dura=20-30\namount_er=bad\n");
     fclose(ini);
     if (!LoadLibraryA("wheeltest\\dbghelp.dll")) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
 
@@ -193,6 +195,48 @@ int main()
     { int ok = 0; for (int i = 0; i < 2000; i++) ok += success(shortw, 100); Check(ok == 0, "short codename (inline string) [wheel:ITEM_SHORT] success=0 -> never"); }
     BYTE* broken = (BYTE*)calloc(1, 0x20); *(BYTE**)(broken + 8) = (BYTE*)0x10;
     begin1(broken); Check(count(nullptr, nullptr, 2, 1) == 11, "bad pointers -> no crash, [wheel]");
+
+    // --- v6.3: line_count, force, amount_
+    void* full = FakeWheel("ITEM_FULL_SWORD", "ITEM_MALL_ARCHEMY_MAGICSTONE_RND_ALL_01");
+    auto nameOf = [&](BYTE* sb) { return *(DWORD*)(sb + 0x18) >= 16 ? *(const char**)(sb + 4) : (const char*)(sb + 4); };
+    begin1(full); Check(count(nullptr, nullptr, 2, 1) == 6 && count(nullptr, nullptr, 0, 0) == 6, "line_count=6 -> 6 lines for every grade");
+    {
+        bool ok1 = true, ok4 = true, okv = true; int crit = 0;
+        static DWORD slist[6] = { 1, 2, 3, 4, 6, 7 };
+        DWORD sobj[8] = { 0x00E02E54, 0x00737472, 0, 0, 0, (DWORD)slist, (DWORD)(slist + 6), 0 };
+        for (int r = 0; r < 500; r++) {
+            begin1(full); char got[5][24] = {};
+            for (int k = 0; k < 5; k++) {
+                memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x01010000, str); strcpy_s(got[k], nameOf(str));
+                if (k == 0 && value(sobj, nullptr) != 7) okv = false;          // STR line: amount_MATTR_STR=max
+            }
+            ok1 = ok1 && !strcmp(got[0], "MATTR_STR") && !strcmp(got[1], "MATTR_STR") && !strcmp(got[2], "MATTR_INT");
+            ok4 = ok4 && strcmp(got[3], "MATTR_STR") && strcmp(got[3], "MATTR_INT");   // * -> usual rules (max_same=1)
+            crit += !strcmp(got[4], "MATTR_CRITICAL");
+        }
+        Check(ok1, "force=MATTR_STR,MATTR_STR,MATTR_INT -> lines 1-3 exactly that (2x STR although max_same=1)");
+        Check(ok4, "force * -> usual rules (not STR / INT again with max_same=1)");
+        Check(crit == 0, "force MATTR_CRITICAL not possible for the part (fake has none) -> picked as usual, no hang");
+        Check(okv, "amount_MATTR_STR=max after a STR pick -> 7 (highest of 1,2,3,4,6,7)");
+        begin1(full);
+        Check(value(sobj, nullptr) == 1, "STR value without a pick before it (one-line wheel) -> amount_str=1 (FourCC)");
+        DWORD iobj[8] = { 0x00E02E54, 0x00696E74, 0, 0, 0, (DWORD)slist, (DWORD)(slist + 6), 0 };
+        Check(value(iobj, nullptr) == 8, "amount_int=8 -> 8 (a number is used as it is, even if not in the list)");
+        DWORD hobj[8] = { 0x00E02E54, 0x00006872, 0, 0, 0, (DWORD)slist, (DWORD)(slist + 6), 0 };
+        bool inr = true; int h3 = 0, h6 = 0;
+        for (int i = 0; i < 3000; i++) {
+            memset(str, 0, sizeof(str));
+            do { begin1(full); for (int k = 0; k < 4; k++) { memset(str, 0, sizeof(str)); pick(nullptr, nullptr, 0x01010000, str); } } while (strcmp(nameOf(str), "MATTR_HR"));
+            DWORD v = value(hobj, nullptr); inr = inr && (v == 3 || v == 4 || v == 6); h3 += v == 3; h6 += v == 6;
+        }
+        Check(inr && h3 > 800 && h6 > 800, "amount_MATTR_HR=3-6 -> only list values 3, 4, 6 (even)");
+        DWORD dobj[8] = { 0x00E02E54, 0x64757261, 0, 0, 0, (DWORD)slist, (DWORD)(slist + 6), 0 };
+        bool dr = true; for (int i = 0; i < 2000; i++) { begin1(full); DWORD v = value(dobj, nullptr); dr = dr && v >= 20 && v <= 30; }
+        Check(dr, "amount_dura=20-30 with no list value in range -> any number 20..30");
+        begin1(plain);
+        int v7 = 0; for (int i = 0; i < 6000; i++) v7 += value(sobj, nullptr) == 7;
+        Check(Near(v7 / 60.0, 50, 2.5), "[wheel] without amount_ -> values_str weights still used");
+    }
 
     printf(fails ? "\nFAILED (%d)\n" : "\nALL OK\n", fails);
     return fails;

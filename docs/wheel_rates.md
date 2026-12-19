@@ -62,3 +62,31 @@ below 100 for players.
 
 v6.2 test: item and stone sections, exact vs `*`, inheritance, success=25 measured 24.3%, success=0/100, server roll kept
 (`rand()%100 <= chance`), short (inline) codenames, bad pointers -> no crash. ALL OK.
+
+## Full control of the result (v6.3)
+Three more keys, in `[wheel]` or any `[wheel:CODENAME]` section (live reload):
+
+| Key | What it does |
+|---|---|
+| `line_count=6` | Wheel of Fate: exactly this many lines (2..11). Beats the `lines_` tables. |
+| `force=MATTR_STR,MATTR_STR,MATTR_INT,*` | The option of each line in order; `*` = picked as usual. Forced options ignore `max_same` / `options=`. One the item part can't have is logged and that line is picked as usual (up to 5000 server picks are tried). |
+| `amount_<OPTION>=` | The value: a number (used as is), `max` / `min` (of the server's list for the item's degree) or `a-b` (a list value in range, even pick; none in range = any number a..b). OPTION = codename (`amount_MATTR_STR`) or FourCC (`amount_str`, also covers `MATTR_STR_SET` and the one-line wheel). Codename beats FourCC, both beat `values_`. |
+
+Blues asked for: STR `MATTR_STR` (str), INT `MATTR_INT` (int), Crit `MATTR_CRITICAL` (cri), Attack rate `MATTR_HR` (hr),
+Freeze `MATTR_RESIST_FROSTBITE` (fz, accessories).
+
+How the value knows its option: per line the server calls the option pick (0x5ED9D2), then the value (0x5EDA2D); the
+pick hook keeps the name for the next value call. The one-line wheel (0x5EDB4A) has no pick, so only FourCC keys apply.
+
+```ini
+[wheel:ITEM_CH_SWORD_12_*]
+line_count=6
+force=MATTR_STR,MATTR_INT,MATTR_CRITICAL,MATTR_HR,*,*
+amount_MATTR_STR=max
+amount_MATTR_INT=max
+amount_MATTR_CRITICAL=max
+amount_MATTR_HR=max
+```
+
+v6.3 test: line_count, force (2x STR with max_same=1, `*`, impossible option -> no hang), amount max / number / range /
+FourCC fallback without a pick, values_ still used without amount_. ALL OK (with zerk, sight, fb). Not yet tried in game.
