@@ -1,10 +1,11 @@
-// Flag / Devil blues: how many blues a magic stone may put on a Flag (avatar_extra, 13/4) or a
-// Devil attach (avatar_mail_addon, 13/3). Included by GsSilk.cpp.
+// Flag / Devil blues: how many blues a magic stone may put on a Flag (avatar_extra, 3/1/13/4) or a
+// Devil's Spirit (NASRUN, avatar_special_armlet, 3/1/14/1; until v6.6 this took the 13/3 avatar attach,
+// which is not the Devil on this server). Included by GsSilk.cpp.
 //
 // How a magic stone adds a blue in SR_GameServer (image base 0x480000):
 //   - CEnchant_EnchantMagicStone (vtable 0xDD812C) slot 10 = 0x5EF620 (_BlessItem). Target item = [this+8]+0x25AE.
 //   - It finds the stone's blue by name (stone Desc1_128) and checks that blue's AvailItemGroup against the item
-//     (0x90D470 -> 0x916E70): new _RefMagicOpt rows with AvailItemGroup avatar_extra / avatar_mail_addon pass.
+//     (0x90D470 -> 0x916E70): new _RefMagicOpt rows with AvailItemGroup avatar_extra / avatar_special_armlet pass.
 //   - The blue count limit is 0x54AC60 thiscall(item) -> al: 0 when the item type can't take blues, else 12
 //     (MaxMagicOptCount is NOT used here). _BlessItem calls it twice:
 //       0x5EF695  call 0x54AC60 / cmp bl,al / ja fail            (bl = blues on the item now)
@@ -30,11 +31,11 @@ static int __cdecl FdMax(BYTE* item, DWORD orig)
         if (!ref) return r;
         t = *(DWORD*)(ref + 0x80);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return r; }
-    if (((t >> 4) & 0x3F) != 3 || ((t >> 10) & 0x3F) != 1 || ((t >> 16) & 0xFF) != 13) return r;
-    BYTE tid4 = (BYTE)(t >> 24);
-    LONG cap = tid4 == 4 ? g_fdFlag : tid4 == 3 ? g_fdDevil : -1;
+    if (((t >> 4) & 0x3F) != 3 || ((t >> 10) & 0x3F) != 1) return r;
+    BYTE tid3 = (BYTE)(t >> 16), tid4 = (BYTE)(t >> 24);
+    LONG cap = tid3 == 13 && tid4 == 4 ? g_fdFlag : tid3 == 14 && tid4 == 1 ? g_fdDevil : -1;
     if (cap < 0) return r;
-    if (g_fdLogEach) Log("Flag/Devil blues: 13/%u item, limit %ld (game: %u)", tid4, cap, r);
+    if (g_fdLogEach) Log("Flag/Devil blues: %u/%u item, limit %ld (game: %u)", tid3, tid4, cap, r);
     return (int)(BYTE)cap;
 }
 
