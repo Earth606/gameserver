@@ -71,8 +71,82 @@ __declspec(naked) static void FdMaxHook()
     }
 }
 
+// ---- v6.8: random value for the Gemini blues
+// The value of a new blue comes from the blue's value object: 0x5EF9DE call eax (vfunc +8 of [ebx+0x10]) ->
+// mov [esp+0x14], eax. For avatar-style blues (Param1 = FourCC like 'stra') it is always Param4, the max (every Flag
+// in the DB has MATTR_STR_AVATAR 9). ebx = the chosen _RefMagicOpt row, word [ebx] = its ID (0x5EF8E0).
+// For 595-602 we roll min..max instead; min per blue from [flag_devil] roll_min (STR,INT,HR,MDIA,HP,MP,DRUA,ER).
+static const DWORD kFdValueAt = 0x005EF9DE;          // FF D0 89 44 24 14
+static const DWORD kFdValueBack = kFdValueAt + 6;
+static volatile LONG g_fdRoll = 1;
+static volatile LONG g_fdMin[8] = { 1, 1, 1, 1, 100, 100, 1, 1 };
+
+static int __cdecl FdRollValue(DWORD id, int value)
+{
+    id &= 0xFFFF;
+    if (!g_fdRoll || id < kFdGeminiFirst || id > kFdGeminiLast) return value;
+    LONG lo = g_fdMin[id - kFdGeminiFirst];
+    if (lo < 1) lo = 1;
+    if (lo >= value) return value;
+    unsigned int r = 0;
+    if (rand_s(&r) != 0) r = GetTickCount();
+    int v = (int)(lo + r % (unsigned int)(value - lo + 1));
+    if (g_fdLogEach) Log("Flag/Devil blues: blue %u rolled %d (range %ld..%d)", id, v, lo, value);
+    return v;
+}
+
+__declspec(naked) static void FdValueHook()
+{
+    __asm {
+        call eax                    // original: value of the new blue -> eax
+        pushad
+        push eax
+        movzx ecx, word ptr [ebx]   // _RefMagicOpt ID
+        push ecx
+        call FdRollValue
+        add esp, 8
+        mov [esp + 0x1C], eax       // the eax that popad restores
+        popad
+        mov [esp + 0x14], eax       // original: mov [esp+0x14], eax
+        jmp dword ptr [kFdValueBack]
+    }
+}
+
+static void InstallFdRoll()
+{
+    BYTE* p = (BYTE*)kFdValueAt;
+    static const BYTE want[6] = { 0xFF, 0xD0, 0x89, 0x44, 0x24, 0x14 };
+    __try {
+        if (memcmp(p, want, 6) != 0) {
+            Log("Flag/Devil blues: random value NOT installed: 0x%08X is %02X %02X %02X (wrong exe or another hook)",
+                kFdValueAt, p[0], p[1], p[2]);
+            return;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log("Flag/Devil blues: random value NOT installed: not readable"); return; }
+    DWORD old;
+    if (!VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &old)) { Log("Flag/Devil blues: VirtualProtect failed at 0x%08X", kFdValueAt); return; }
+    p[0] = 0xE9;
+    *(DWORD*)(p + 1) = (DWORD)&FdValueHook - (kFdValueAt + 5);
+    p[5] = 0x90;
+    VirtualProtect(p, 6, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 6);
+    Log("Flag/Devil blues: random value hooked (0x%08X)", kFdValueAt);
+}
+
 static void FdLoadSettings(const char* ini, bool first)
 {
+    LONG roll = (LONG)GetPrivateProfileIntA("flag_devil", "random", first ? 1 : g_fdRoll, ini) != 0;
+    InterlockedExchange(&g_fdRoll, roll);
+    char mins[128] = "";
+    GetPrivateProfileStringA("flag_devil", "roll_min", "", mins, sizeof(mins), ini);
+    if (mins[0]) {
+        LONG v[8]; int n = sscanf_s(mins, "%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+        if (n == 8) { for (int i = 0; i < 8; i++) InterlockedExchange(&g_fdMin[i], v[i] < 1 ? 1 : v[i]); }
+        else Log("Flag/Devil blues: ignored roll_min=%s (want 8 numbers: STR,INT,HR,MDIA,HP,MP,DRUA,ER)", mins);
+    }
+    Log("Flag/Devil blues: random=%ld roll_min=%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", roll, g_fdMin[0], g_fdMin[1], g_fdMin[2],
+        g_fdMin[3], g_fdMin[4], g_fdMin[5], g_fdMin[6], g_fdMin[7]);
+
     LONG on    = (LONG)GetPrivateProfileIntA("flag_devil", "enabled",   first ? 1 : g_fdOn, ini) != 0;
     LONG flag  = (LONG)GetPrivateProfileIntA("flag_devil", "flag_max",  first ? 4 : g_fdFlag, ini);
     LONG devil = (LONG)GetPrivateProfileIntA("flag_devil", "devil_max", first ? 4 : g_fdDevil, ini);
@@ -107,4 +181,5 @@ static void InstallFlagDevil()
         FlushInstructionCache(GetCurrentProcess(), p[i], 5);
     }
     Log("Flag/Devil blues: magic stone limit hooked (2 calls in _BlessItem 0x5EF620)");
+    InstallFdRoll();
 }

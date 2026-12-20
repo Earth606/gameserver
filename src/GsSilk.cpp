@@ -19,6 +19,8 @@
 // Log: GS_silk.log next to this DLL.
 
 #define WIN32_LEAN_AND_MEAN
+#define _CRT_RAND_S             // rand_s (FlagDevilBlues.cpp random blue values)
+#include <stdlib.h>
 #include <windows.h>
 #include <sql.h>
 #include <sqlext.h>
@@ -513,7 +515,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
             if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) { strcpy_s(g_ini, old); oldIni = true; }
         }
 
-        Log("GsSilk v6.7 loaded into %s", GetCommandLineA());
+        Log("GsSilk v6.8 loaded into %s", GetCommandLineA());
         Log("Settings file: %s%s", g_ini, oldIni ? "  (old name: rename it to dbghelp.ini)" : "");
         if (!LoadSettings(true)) { Log("NOT hooked: no dbghelp.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first
