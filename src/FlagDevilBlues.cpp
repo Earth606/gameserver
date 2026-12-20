@@ -19,6 +19,7 @@ static const DWORD kFdMaxFn    = 0x0054AC60;
 static const DWORD kFdCalls[2] = { 0x005EF695, 0x005EFA59 };
 static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4;
 static volatile LONG g_fdLogEach = 0;
+static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 602;   // MATTR_GEMINI_* in _RefMagicOpt
 
 static int __cdecl FdMax(BYTE* item, DWORD orig)
 {
@@ -35,8 +36,23 @@ static int __cdecl FdMax(BYTE* item, DWORD orig)
     BYTE tid3 = (BYTE)(t >> 16), tid4 = (BYTE)(t >> 24);
     LONG cap = tid3 == 13 && tid4 == 4 ? g_fdFlag : tid3 == 14 && tid4 == 1 ? g_fdDevil : -1;
     if (cap < 0) return r;
-    if (g_fdLogEach) Log("Flag/Devil blues: %u/%u item, limit %ld (game: %u)", tid3, tid4, cap, r);
-    return (int)(BYTE)cap;
+    // v6.7: the cap is for Gemini blues only. _BlessItem compares it with ALL blues on the item
+    // (count byte data+0x58, entries data+0x60, 8 bytes: low dword option ID, high dword value), and those
+    // include the item's own blues (Flag: MATTR_STR/INT_AVATAR) and empty 0 entries (2026-12-20: Flag 565 =
+    // 0, 232, 233, 595 -> full after 1 Gemini stone). So add every non-Gemini entry to the cap.
+    LONG others = 0;
+    __try {
+        BYTE* data = *(BYTE**)(item + 0x34);
+        BYTE n = data[0x58];
+        for (BYTE i = 0; i < n && i < 12; i++) {
+            DWORD id = *(DWORD*)(data + 0x60 + i * 8);
+            if (id < kFdGeminiFirst || id > kFdGeminiLast) others++;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { others = 0; }
+    LONG lim = cap + others;
+    if (lim > r) lim = r;   // never more than the game allows (12)
+    if (g_fdLogEach) Log("Flag/Devil blues: %u/%u item, Gemini cap %ld + %ld other = limit %ld (game: %u)", tid3, tid4, cap, others, lim, r);
+    return (int)(BYTE)lim;
 }
 
 // Called like 0x54AC60: thiscall, ECX = item, result in AL. Keeps EBX/ESI/EDI/EBP (FdMax is C code).
