@@ -18,9 +18,7 @@
 // Packed TypeID: [[item+0x34]+0x18]+0x80: bits 4-9 TID1, 10-15 TID2, byte 2 TID3, byte 3 TID4.
 
 static const DWORD kFdMaxFn    = 0x0054AC60;
-// v7.0: + the same two calls in the job suit bless (CEnchant_TradeEquipMagicStone slot 10 = 0x5F3460):
-//   0x5F34D9 call 0x54AC60 / cmp bl,al / ja fail, 0x5F3728 call 0x54AC60 / cmp [esp+13],al / jae fail.
-static const DWORD kFdCalls[4] = { 0x005EF695, 0x005EFA59, 0x005F34D9, 0x005F3728 };
+static const DWORD kFdCalls[2] = { 0x005EF695, 0x005EFA59 };
 static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4, g_fdJob = 4;
 static volatile LONG g_fdLogEach = 0;
 static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 602;   // MATTR_GEMINI_* in _RefMagicOpt
@@ -168,14 +166,15 @@ static void FdLoadSettings(const char* ini, bool first)
     Log("Flag/Devil blues: enabled=%ld flag_max=%ld devil_max=%ld job_max=%ld log_each=%ld", on, flag, devil, jobm, each);
 }
 
-// ---- v7.0: Gemini stones on job suits (request type 18, CEnchant_TradeEquipMagicStone, vtable 0xDD8078)
-// Request 0x7151 type 4 (CEnchant_EnchantMagicStone) answers 0x5408 "not equipment" for job suits: its check
-// 0x5E64A0 asks item vfunc +0x84, which is 0 for trade equipment. The game's own path for magic stones on job
-// suits is type 18 (factory 0x5F1030: [ctx+0x2579] 18 -> 0x5EFEC0); the client DLL sends 18 for a job suit.
-// That path has two rules the Gemini stones do not meet, so for MATTR_GEMINI_* stones only:
-//   0x5F3312 validate (0x5F3200): stone degree must equal the suit's degree (suits 1..7, stones 1) -> 0x5429
-//   0x5F340C validate: the suit already has this blue -> 0x542A (Flag/Devil re-roll it; the bless handles both)
-// and its own value call 0x5F36BA (call eax = vfunc +8 of [esi+0x10], esi = the _RefMagicOpt row) gets the roll.
+// ---- v7.1: Gemini stones on job suits (3/1/7/x) with the normal magic stone request (0x7151 type 4)
+// v7.0 sent job suits as type 18 (CEnchant_TradeEquipMagicStone), but that path is for the newer ITEM_TRADE_* gear
+// (3/4/x) and "magic runes" (3/3/11/13): its slot check 0x5F2CF0/0x5F2970 refuses 3/1/7 suits and our 3/3/11/1 stones.
+// Type 4 refuses job suits in two places:
+//   0x5E96F2 request reader 0x5E96C0 (target item): item vfunc +0x4DC (0x542760 = "is 3/1/7") -> 0x5408
+//            "Items that are not equipments can not be reinforced." We let it through for type 4 only.
+//   0x5EF7EB _BlessItem: stone level ([stone ref+0x2A0], 1 for Gemini) must equal the item's degree
+//            ((ItemClass-1)/3+1; EU job suits of class 5/7 are degree 2/3) -> 0x540F. Skipped for Gemini stones.
+// Only the 8 Gemini stones have a blue in the trader/hunter/thief groups, so no other stone can land on a suit.
 
 static bool FdGeminiName(const BYTE* str)   // MSVC std::string: buffer +4 (SSO 16), capacity +0x18
 {
@@ -185,94 +184,71 @@ static bool FdGeminiName(const BYTE* str)   // MSVC std::string: buffer +4 (SSO 
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// thisEnchant: CEnchant_* object; stone item = [[this+8]+0x25BA], its ref [[item+0x34]+0x18], Desc1 at ref+0x2A4.
-static int __cdecl FdStoneIsGemini(BYTE* thisEnchant)
+// _BlessItem: ebx = the stone slot (item at +4); its ref Desc1 std::string at ref+0x2A4.
+static int __cdecl FdBlessStoneGemini(BYTE* slot)
 {
     if (!g_fdOn) return 0;
     __try {
-        BYTE* ctx = *(BYTE**)(thisEnchant + 8);
-        BYTE* stone = ctx ? *(BYTE**)(ctx + 0x25BA) : nullptr;
+        BYTE* stone = *(BYTE**)(slot + 4);
         BYTE* data = stone ? *(BYTE**)(stone + 0x34) : nullptr;
         BYTE* ref = data ? *(BYTE**)(data + 0x18) : nullptr;
         bool g = ref && FdGeminiName(ref + 0x2A4);
-        if (g && g_fdLogEach) Log("Flag/Devil blues: job suit + Gemini stone: degree rule skipped");
+        if (g && g_fdLogEach) Log("Flag/Devil blues: Gemini stone: item degree rule skipped");
         return g ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-// The validate's own copy of the stone's Desc1 (std::string at esp+0x1C in 0x5F3200 after its 4 pushes).
-static int __cdecl FdDescIsGemini(BYTE* str)
+static volatile LONG g_fdJobAllowed = 0;     // counter for the log
+
+static const DWORD kFdJobReqAt = 0x005E96F2;      // FF D0 83 F8 01 74 E7  call eax / cmp eax,1 / je 0x5E96E0
+static const DWORD kFdJobReqRefuse = 0x005E96E0, kFdJobReqBack = 0x005E96F9;
+static const DWORD kFdDegreeAt = 0x005EF7EB;      // 3B C7 0F 85 8E 00 00 00  cmp eax,edi / jne 0x5EF881
+static const DWORD kFdDegreeOk = 0x005EF7F3, kFdDegreeBad = 0x005EF881;
+
+static void __cdecl FdJobReqLog()
 {
-    if (!g_fdOn) return 0;
-    bool g = FdGeminiName(str);
-    if (g && g_fdLogEach) Log("Flag/Devil blues: job suit already has this Gemini blue: rolled again");
-    return g ? 1 : 0;
+    if (g_fdLogEach || InterlockedIncrement(&g_fdJobAllowed) <= 3)
+        Log("Flag/Devil blues: job suit accepted for a magic stone (request type 4)");
 }
 
-static const DWORD kFdJobDegreeAt = 0x005F3312;   // 3B F8 74 17 5F  cmp edi,eax / je 0x5F332D / pop edi
-static const DWORD kFdJobDegreeOk = 0x005F332D, kFdJobDegreeBad = 0x005F3317;
-static const DWORD kFdJobHasAt = 0x005F340C;      // 3B C1 74 24 89 4C 24 40  cmp eax,ecx / je 0x5F3434 / mov [esp+40],ecx
-static const DWORD kFdJobHasOk = 0x005F3434, kFdJobHasBad = 0x005F3414;
-static const DWORD kFdJobValueAt = 0x005F36BA;    // FF D0 68 A8 01 00 00  call eax / push 0x1A8
-static const DWORD kFdJobValueBack = 0x005F36C1;
-
-__declspec(naked) static void FdJobDegreeHook()
+// In 0x5E96C0 after push esi: [esp+8] item, [esp+0xC] request type (byte).
+__declspec(naked) static void FdJobReqHook()
 {
     __asm {
-        cmp edi, eax
+        call eax                    // item vfunc +0x4DC: 1 = job suit
+        cmp eax, 1
+        jne back
+        cmp dword ptr [g_fdOn], 0
+        je refuse
+        cmp dword ptr [g_fdJob], 0
+        je refuse
+        cmp byte ptr [esp + 0x0C], 4
+        jne refuse
+        pushad
+        call FdJobReqLog
+        popad
+    back:
+        jmp dword ptr [kFdJobReqBack]
+    refuse:
+        jmp dword ptr [kFdJobReqRefuse]
+    }
+}
+
+__declspec(naked) static void FdDegreeHook()
+{
+    __asm {
+        cmp eax, edi
         je ok
         pushad
-        push esi                    // this (CEnchant_TradeEquipMagicStone)
-        call FdStoneIsGemini
+        push ebx
+        call FdBlessStoneGemini
         add esp, 4
-        mov [esp + 0x1C], eax       // eax after popad
-        popad
         test eax, eax
+        popad
         jnz ok
-        pop edi                     // original: pop edi, then the 0x5429 return
-        jmp dword ptr [kFdJobDegreeBad]
+        jmp dword ptr [kFdDegreeBad]
     ok:
-        jmp dword ptr [kFdJobDegreeOk]
-    }
-}
-
-__declspec(naked) static void FdJobHasHook()
-{
-    __asm {
-        cmp eax, ecx                // ecx = -1: blue not on the item
-        je ok
-        pushad
-        lea eax, [esp + 0x20 + 0x1C] // the stone Desc1 string
-        push eax
-        call FdDescIsGemini
-        add esp, 4
-        mov [esp + 0x1C], eax
-        popad
-        test eax, eax
-        jnz gem
-        mov [esp + 0x40], ecx
-        jmp dword ptr [kFdJobHasBad]
-    gem:
-        or ecx, 0xFFFFFFFF          // 0x5F3434 stores ecx (-1) as the unwind state
-    ok:
-        jmp dword ptr [kFdJobHasOk]
-    }
-}
-
-__declspec(naked) static void FdJobValueHook()
-{
-    __asm {
-        call eax                    // original: value of the new blue -> eax
-        pushad
-        push eax
-        movzx ecx, word ptr [esi]   // _RefMagicOpt ID
-        push ecx
-        call FdRollValue
-        add esp, 8
-        mov [esp + 0x1C], eax
-        popad
-        push 0x1A8                  // original
-        jmp dword ptr [kFdJobValueBack]
+        jmp dword ptr [kFdDegreeOk]
     }
 }
 
@@ -297,21 +273,19 @@ static bool FdJmpPatch(DWORD at, const BYTE* want, int n, void* to, const char* 
 
 static void InstallFdJobSuits()
 {
-    static const BYTE deg[5] = { 0x3B, 0xF8, 0x74, 0x17, 0x5F };
-    static const BYTE has[8] = { 0x3B, 0xC1, 0x74, 0x24, 0x89, 0x4C, 0x24, 0x40 };
-    static const BYTE val[7] = { 0xFF, 0xD0, 0x68, 0xA8, 0x01, 0x00, 0x00 };
-    bool a = FdJmpPatch(kFdJobDegreeAt, deg, 5, (void*)&FdJobDegreeHook, "job suit degree rule");
-    bool b = FdJmpPatch(kFdJobHasAt, has, 8, (void*)&FdJobHasHook, "job suit same-blue rule");
-    bool c = FdJmpPatch(kFdJobValueAt, val, 7, (void*)&FdJobValueHook, "job suit random value");
-    Log("Flag/Devil blues: job suits (type 18): degree %s, same blue %s, random value %s",
-        a ? "hooked" : "NOT hooked", b ? "hooked" : "NOT hooked", c ? "hooked" : "NOT hooked");
+    static const BYTE req[7] = { 0xFF, 0xD0, 0x83, 0xF8, 0x01, 0x74, 0xE7 };
+    static const BYTE deg[8] = { 0x3B, 0xC7, 0x0F, 0x85, 0x8E, 0x00, 0x00, 0x00 };
+    bool a = FdJmpPatch(kFdJobReqAt, req, 7, (void*)&FdJobReqHook, "job suit request");
+    bool b = FdJmpPatch(kFdDegreeAt, deg, 8, (void*)&FdDegreeHook, "Gemini degree rule");
+    Log("Flag/Devil blues: job suits (type 4): request %s, Gemini degree rule %s",
+        a ? "hooked" : "NOT hooked", b ? "hooked" : "NOT hooked");
 }
 
 static void InstallFlagDevil()
 {
-    BYTE* p[4];
+    BYTE* p[2];
     __try {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 2; i++) {
             p[i] = (BYTE*)kFdCalls[i];
             DWORD to = kFdCalls[i] + 5 + *(DWORD*)(p[i] + 1);
             if (p[i][0] != 0xE8 || to != kFdMaxFn) {
@@ -320,14 +294,14 @@ static void InstallFlagDevil()
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("Flag/Devil blues NOT installed: address not readable"); return; }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 2; i++) {
         DWORD rel = (DWORD)&FdMaxHook - (kFdCalls[i] + 5), old;
         if (!VirtualProtect(p[i] + 1, 4, PAGE_EXECUTE_READWRITE, &old)) { Log("Flag/Devil blues: VirtualProtect failed at 0x%08X", kFdCalls[i]); return; }
         *(DWORD*)(p[i] + 1) = rel;
         VirtualProtect(p[i] + 1, 4, old, &old);
         FlushInstructionCache(GetCurrentProcess(), p[i], 5);
     }
-    Log("Flag/Devil blues: magic stone limit hooked (2 calls in _BlessItem 0x5EF620, 2 in the job suit bless 0x5F3460)");
+    Log("Flag/Devil blues: magic stone limit hooked (2 calls in _BlessItem 0x5EF620)");
     InstallFdRoll();
     InstallFdJobSuits();
 }
