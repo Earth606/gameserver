@@ -89,9 +89,9 @@ static volatile LONG g_fdMin[8] = { 1, 1, 1, 1, 100, 100, 1, 1 };
 // v7.2: job suit stones. Max value by the suit's job level: _RefObjCommon ReqLevelType1..4 / ReqLevel1..4 are at
 // ref+0xB4 + i*8 (DWORD type, BYTE level; loader 0x85CE57, checker 0x85CEBD). Types 2/3/4 = trader/thief/hunter job
 // level. [flag_devil] job_tiers = "level:max,..." ascending: the first level >= the suit's job level wins.
-static volatile LONG g_fdTierN = 7;
-static LONG g_fdTierLv[16] = { 1, 3, 5, 7, 20, 40, 255 };
-static LONG g_fdTierMax[16] = { 2, 3, 4, 5, 6, 8, 10 };
+static volatile LONG g_fdTierN = 5;
+static LONG g_fdTierLv[16] = { 1, 10, 20, 30, 255 };
+static LONG g_fdTierMax[16] = { 1, 2, 4, 8, 10 };
 
 static int FdJobLevel(BYTE* item)   // -1 = not a job suit
 {

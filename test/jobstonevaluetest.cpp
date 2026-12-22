@@ -59,9 +59,9 @@ int main()
     InstallFdRoll();
     int bad = 0;
 
-    static Ref suit[5]; static Data d[5]; static ItemX it[5];
-    int lvls[5] = { 1, 7, 40, 120, 0 };
-    for (int i = 0; i < 5; i++) {
+    static Ref suit[6]; static Data d[6]; static ItemX it[6];
+    int lvls[6] = { 1, 7, 40, 120, 0, 20 };
+    for (int i = 0; i < 6; i++) {
         suit[i].type = Pack(3, 1, 7, 1);
         for (int k = 0; k < 4; k++) { suit[i].req[k].t = -1; suit[i].req[k].lv = 0; }
         suit[i].req[0].t = 1; suit[i].req[0].lv = 90;            // character level 90 (ignored)
@@ -72,12 +72,13 @@ int main()
     static WORD optJobStr = 603, optJobInt = 604, optStr = 595, optOther = 11;
 
     struct { WORD* opt; ItemX* item; LONG roll; int lo, hi; const char* n; } q[] = {
-        { &optJobStr, &it[0], 1, 1, 2,  "job STR, job level 1 -> 1..2" },
-        { &optJobInt, &it[1], 1, 1, 5,  "job INT, job level 7 -> 1..5" },
-        { &optJobStr, &it[2], 1, 1, 8,  "job STR, job level 40 -> 1..8" },
+        { &optJobStr, &it[0], 1, 1, 1,  "job STR, job level 1 -> 1..1" },
+        { &optJobInt, &it[1], 1, 1, 2,  "job INT, job level 7 -> 1..2" },
+        { &optJobStr, &it[2], 1, 1, 10, "job STR, job level 40 -> 1..10" },
         { &optJobInt, &it[3], 1, 1, 10, "job INT, job level 120 -> 1..10" },
+        { &optJobInt, &it[5], 1, 1, 4,  "job INT, job level 20 -> 1..4" },
         { &optJobInt, &it[3], 0, 10, 10, "job INT, level 120, random=0 -> 10" },
-        { &optJobStr, &it[2], 0, 8, 8,  "job STR, level 40, random=0 -> 8" },
+        { &optJobStr, &it[2], 0, 10, 10, "job STR, level 40, random=0 -> 10" },
         { &optJobStr, &it[4], 1, 10, 10, "job STR on a Flag -> original 10" },
         { &optJobStr, nullptr, 1, 10, 10, "job STR, esi = 0 -> original 10" },
         { &optStr,    &it[2], 0, 10, 10, "Gemini STR, random=0 -> original" },
@@ -104,7 +105,7 @@ int main()
         { "10:3, 50:7 ,255:9", 3, 7, "custom tiers" },
         { "10:3,5:7", 3, 7, "falling levels ignored (kept)" },
         { "10:0", 3, 7, "max 0 ignored (kept)" },
-        { "1:2,3:3,5:4,7:5,20:6,40:8,255:10", 7, 8, "default text" },
+        { "1:1,10:2,20:4,30:8,255:10", 5, 10, "default text" },
     };
     for (auto& x : t) {
         WritePrivateProfileStringA("flag_devil", "job_tiers", x.v, ini);
