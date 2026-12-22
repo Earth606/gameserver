@@ -515,7 +515,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
             if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) { strcpy_s(g_ini, old); oldIni = true; }
         }
 
-        Log("GsSilk v7.2 loaded into %s", GetCommandLineA());
+        Log("GsSilk v7.3 loaded into %s", GetCommandLineA());
         Log("Settings file: %s%s", g_ini, oldIni ? "  (old name: rename it to dbghelp.ini)" : "");
         if (!LoadSettings(true)) { Log("NOT hooked: no dbghelp.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first

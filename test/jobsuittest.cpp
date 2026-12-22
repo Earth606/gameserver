@@ -9,7 +9,7 @@ static void Log(const char* f, ...) { va_list a; va_start(a, f); vprintf(f, a); 
 
 static BYTE g_big[0x800000];                      // the test image covers 0x5E0000..0x600000
 static DWORD g_esp, g_stubEsp, g_res, g_ret, g_jump, g_retEax;
-static DWORD g_in_eax, g_in_edi, g_in_ebx, g_type;
+static DWORD g_in_eax, g_in_edi, g_in_ebx, g_in_esi, g_type;
 
 __declspec(naked) static void Back()
 {
@@ -56,6 +56,7 @@ __declspec(naked) static void RunDeg()
         mov eax, g_in_eax
         mov edi, g_in_edi
         mov ebx, g_in_ebx
+        mov esi, g_in_esi
         jmp dword ptr [g_jump]
     }
 }
@@ -105,18 +106,35 @@ int main()
     *(char**)gem.desc.buf = heap; gem.desc.cap = 31;
     strcpy_s(other.desc.buf, "MATTR_STR"); other.desc.cap = 15;
     dg.ref = &gem; dor.ref = &other; ig.d = &dg; io.d = &dor;
-    static DWORD slotG[2] = { 0, (DWORD)&ig }, slotO[2] = { 0, (DWORD)&io };
-    struct { DWORD eax, edi; DWORD* slot; LONG on; DWORD want; const char* n; } d[] = {
-        { 1, 1, slotO, 1, 3, "degree equal, normal stone -> ok" },
-        { 3, 1, slotO, 1, 4, "degree 3 vs 1, normal stone -> 0x540F" },
-        { 3, 1, slotG, 1, 3, "degree 3 vs 1, Gemini stone -> ok" },
-        { 3, 1, slotG, 0, 4, "degree 3 vs 1, Gemini, enabled=0 -> 0x540F" },
+    static Ref jobs; static Data dj; static ItemX ij;
+    static char heapJ[] = "MATTR_GEMINI_JOB_STR";
+    *(char**)jobs.desc.buf = heapJ; jobs.desc.cap = 31;
+    dj.ref = &jobs; ij.d = &dj;
+    static DWORD slotG[2] = { 0, (DWORD)&ig }, slotO[2] = { 0, (DWORD)&io }, slotJ[2] = { 0, (DWORD)&ij };
+    // target items: a job suit 3/1/7/1 with trader level 40, and a Flag 3/1/13/4
+    struct Tgt { BYTE pad[0x80]; DWORD type; BYTE pad2[0xB4 - 0x84]; DWORD lv[8]; };
+    static Tgt tj, tf; static Data dtj, dtf; static ItemX suit, flag;
+    tj.type = (3 << 4) | (1 << 10) | (7 << 16) | (1 << 24); tj.lv[0] = 2; tj.lv[1] = 40;
+    tf.type = (3 << 4) | (1 << 10) | (13 << 16) | (4 << 24);
+    dtj.ref = (Ref*)&tj; dtf.ref = (Ref*)&tf; suit.d = &dtj; flag.d = &dtf;
+    struct { DWORD eax, edi; DWORD* slot; ItemX* tgt; LONG on, job8; DWORD want; const char* n; } d[] = {
+        { 1, 1, slotO, &flag, 1, 0, 3, "degree equal, normal stone -> ok" },
+        { 3, 1, slotO, &flag, 1, 0, 4, "degree 3 vs 1, normal stone -> 0x540F" },
+        { 3, 1, slotG, &flag, 1, 0, 3, "degree 3 vs 1, Gemini stone, Flag -> ok" },
+        { 3, 1, slotG, &flag, 0, 0, 4, "degree 3 vs 1, Gemini, enabled=0 -> 0x540F" },
+        { 1, 1, slotG, &suit, 1, 0, 4, "Flag/Devil stone on a job suit -> 0x540F" },
+        { 3, 1, slotG, &suit, 1, 0, 4, "same, degree 3 vs 1 -> 0x540F" },
+        { 3, 1, slotG, &suit, 1, 1, 3, "same, job_flag_devil_stones=1 -> ok" },
+        { 1, 1, slotG, &suit, 0, 0, 3, "same, enabled=0, degree equal -> ok (game)" },
+        { 3, 1, slotJ, &suit, 1, 0, 3, "Job STR stone on a job suit -> ok" },
+        { 1, 1, slotO, &suit, 1, 0, 3, "normal stone, job suit, degree equal -> ok" },
     };
     for (auto& x : d) {
-        g_fdOn = x.on; g_in_eax = x.eax; g_in_edi = x.edi; g_in_ebx = (DWORD)x.slot; g_jump = 0x5EF7EB;
+        g_fdOn = x.on; g_fdJob8 = x.job8; g_in_esi = (DWORD)x.tgt;
+        g_in_eax = x.eax; g_in_edi = x.edi; g_in_ebx = (DWORD)x.slot; g_jump = 0x5EF7EB;
         RunDeg();
         bool ok = g_res == x.want && g_esp == g_stubEsp && g_retEax == x.eax;
-        printf("%-46s res %u stack %u eax %u %s\n", x.n, g_res, g_esp - g_stubEsp, g_retEax, ok ? "ok" : "BAD");
+        printf("%-50s res %u stack %u eax %u %s\n", x.n, g_res, g_esp - g_stubEsp, g_retEax, ok ? "ok" : "BAD");
         bad += !ok;
     }
     printf(bad ? "FAIL %d\n" : "ALL PASS\n", bad);

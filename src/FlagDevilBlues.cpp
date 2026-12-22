@@ -20,6 +20,7 @@
 static const DWORD kFdMaxFn    = 0x0054AC60;
 static const DWORD kFdCalls[2] = { 0x005EF695, 0x005EFA59 };
 static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4, g_fdJob = 4;
+static volatile LONG g_fdJob8 = 0;   // v7.3: 1 = the 8 Flag/Devil Gemini stones (595-602) also work on job suits
 static volatile LONG g_fdLogEach = 0;
 static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 604;   // MATTR_GEMINI_* in _RefMagicOpt
 // v7.2: 603 MATTR_GEMINI_JOB_STR, 604 MATTR_GEMINI_JOB_INT (job suits only); they count in job_max like the other 8.
@@ -230,6 +231,10 @@ static void FdLoadSettings(const char* ini, bool first)
     LONG devil = (LONG)GetPrivateProfileIntA("flag_devil", "devil_max", first ? 4 : g_fdDevil, ini);
     LONG jobm  = (LONG)GetPrivateProfileIntA("flag_devil", "job_max",   first ? 4 : g_fdJob, ini);
     LONG each  = (LONG)GetPrivateProfileIntA("flag_devil", "log_each",  first ? 0 : g_fdLogEach, ini) != 0;
+    LONG job8  = (LONG)GetPrivateProfileIntA("flag_devil", "job_flag_devil_stones", first ? 0 : g_fdJob8, ini) != 0;
+    InterlockedExchange(&g_fdJob8, job8);
+    Log("Flag/Devil blues: job_flag_devil_stones=%ld (%s)", job8,
+        job8 ? "the 8 Flag/Devil stones also work on job suits" : "job suits take only the Job STR/INT stones");
     if (flag < 0 || flag > 12)   { Log("Flag/Devil blues: ignored flag_max=%ld (allowed 0..12)", flag);   flag = g_fdFlag; }
     if (devil < 0 || devil > 12) { Log("Flag/Devil blues: ignored devil_max=%ld (allowed 0..12)", devil); devil = g_fdDevil; }
     if (jobm < 0 || jobm > 12)   { Log("Flag/Devil blues: ignored job_max=%ld (allowed 0..12)", jobm);    jobm = g_fdJob; }
@@ -251,26 +256,39 @@ static void FdLoadSettings(const char* ini, bool first)
 //            ((ItemClass-1)/3+1; EU job suits of class 5/7 are degree 2/3) -> 0x540F. Skipped for Gemini stones.
 // Only the 8 Gemini stones have a blue in the trader/hunter/thief groups, so no other stone can land on a suit.
 
-static bool FdGeminiName(const BYTE* str)   // MSVC std::string: buffer +4 (SSO 16), capacity +0x18
+// 0 = not Gemini, 1 = one of the 8 Flag/Devil Gemini stones, 2 = a Gemini job stone (MATTR_GEMINI_JOB_*)
+static int FdGeminiName(const BYTE* str)   // MSVC std::string: buffer +4 (SSO 16), capacity +0x18
 {
     __try {
         const char* t = *(DWORD*)(str + 0x18) >= 16 ? *(const char**)(str + 4) : (const char*)(str + 4);
-        return t && strncmp(t, "MATTR_GEMINI_", 13) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if (!t || strncmp(t, "MATTR_GEMINI_", 13) != 0) return 0;
+        return strncmp(t + 13, "JOB_", 4) == 0 ? 2 : 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-// _BlessItem: ebx = the stone slot (item at +4); its ref Desc1 std::string at ref+0x2A4.
-static int __cdecl FdBlessStoneGemini(BYTE* slot)
+static volatile LONG g_fdJob8Refused = 0;     // counter for the log
+
+// _BlessItem at 0x5EF7EB: ebx = the stone slot (item at +4; its ref Desc1 std::string at ref+0x2A4), esi = the
+// target item. 0 = the game's degree rule, 1 = Gemini stone: rule skipped, 2 = refuse (0x540F).
+// v7.3: the 8 Flag/Devil Gemini stones are refused on job suits unless [flag_devil] job_flag_devil_stones=1.
+static int __cdecl FdBlessCheck(BYTE* slot, BYTE* item)
 {
     if (!g_fdOn) return 0;
+    int g = 0;
     __try {
         BYTE* stone = *(BYTE**)(slot + 4);
         BYTE* data = stone ? *(BYTE**)(stone + 0x34) : nullptr;
         BYTE* ref = data ? *(BYTE**)(data + 0x18) : nullptr;
-        bool g = ref && FdGeminiName(ref + 0x2A4);
-        if (g && g_fdLogEach) Log("Flag/Devil blues: Gemini stone: item degree rule skipped");
-        return g ? 1 : 0;
+        g = ref ? FdGeminiName(ref + 0x2A4) : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    if (!g) return 0;
+    if (g == 1 && !g_fdJob8 && FdJobLevel(item) >= 0) {
+        if (g_fdLogEach || InterlockedIncrement(&g_fdJob8Refused) <= 3)
+            Log("Flag/Devil blues: Flag/Devil Gemini stone refused on a job suit (job_flag_devil_stones=0)");
+        return 2;
+    }
+    if (g_fdLogEach) Log("Flag/Devil blues: Gemini stone: item degree rule skipped");
+    return 1;
 }
 
 static volatile LONG g_fdJobAllowed = 0;     // counter for the log
@@ -312,15 +330,18 @@ __declspec(naked) static void FdJobReqHook()
 __declspec(naked) static void FdDegreeHook()
 {
     __asm {
-        cmp eax, edi
-        je ok
         pushad
-        push ebx
-        call FdBlessStoneGemini
-        add esp, 4
-        test eax, eax
-        popad
-        jnz ok
+        push esi                    // target item
+        push ebx                    // stone slot
+        call FdBlessCheck
+        add esp, 8
+        cmp eax, 1
+        popad                       // keeps the flags
+        je ok                       // 1: Gemini stone, degree rule skipped
+        ja bad                      // 2: refused
+        cmp eax, edi                // 0: the game's rule
+        je ok
+    bad:
         jmp dword ptr [kFdDegreeBad]
     ok:
         jmp dword ptr [kFdDegreeOk]
