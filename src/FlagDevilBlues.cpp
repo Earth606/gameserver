@@ -1,6 +1,7 @@
-// Flag / Devil blues: how many blues a magic stone may put on a Flag (avatar_extra, 3/1/13/4) or a
+// Flag / Devil blues: how many blues a magic stone may put on a Flag (avatar_extra, 3/1/13/4), a
 // Devil's Spirit (NASRUN, avatar_special_armlet, 3/1/14/1; until v6.6 this took the 13/3 avatar attach,
-// which is not the Devil on this server). Included by GsSilk.cpp.
+// which is not the Devil on this server) or (v6.9) a job suit (3/1/7/1, 7/2, 7/3, 7/6, 7/7; groups
+// trader = 7/1 + 7/6, hunter = 7/3 + 7/7, thief = 7/2, see 0x9177A6). Included by GsSilk.cpp.
 //
 // How a magic stone adds a blue in SR_GameServer (image base 0x480000):
 //   - CEnchant_EnchantMagicStone (vtable 0xDD812C) slot 10 = 0x5EF620 (_BlessItem). Target item = [this+8]+0x25AE.
@@ -11,13 +12,14 @@
 //       0x5EF695  call 0x54AC60 / cmp bl,al / ja fail            (bl = blues on the item now)
 //       0x5EFA59  call 0x54AC60 / cmp [esp+13],al / jae fail     (only when the blue is new on the item)
 //   - A blue the item already has (same FourCC) is replaced (0x54B220), not added, so it does not count.
-// The DLL points those two calls (only those) at FdMaxHook: Flags and Devils get [flag_devil] flag_max / devil_max,
+// The DLL points those two calls (only those) at FdMaxHook: Flags, Devils and job suits get [flag_devil]
+// flag_max / devil_max / job_max,
 // everything else gets the original value. Weapons, armour and other avatars are not changed.
 // Packed TypeID: [[item+0x34]+0x18]+0x80: bits 4-9 TID1, 10-15 TID2, byte 2 TID3, byte 3 TID4.
 
 static const DWORD kFdMaxFn    = 0x0054AC60;
 static const DWORD kFdCalls[2] = { 0x005EF695, 0x005EFA59 };
-static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4;
+static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4, g_fdJob = 4;
 static volatile LONG g_fdLogEach = 0;
 static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 602;   // MATTR_GEMINI_* in _RefMagicOpt
 
@@ -34,7 +36,8 @@ static int __cdecl FdMax(BYTE* item, DWORD orig)
     } __except (EXCEPTION_EXECUTE_HANDLER) { return r; }
     if (((t >> 4) & 0x3F) != 3 || ((t >> 10) & 0x3F) != 1) return r;
     BYTE tid3 = (BYTE)(t >> 16), tid4 = (BYTE)(t >> 24);
-    LONG cap = tid3 == 13 && tid4 == 4 ? g_fdFlag : tid3 == 14 && tid4 == 1 ? g_fdDevil : -1;
+    bool job = tid3 == 7 && (tid4 == 1 || tid4 == 2 || tid4 == 3 || tid4 == 6 || tid4 == 7);
+    LONG cap = tid3 == 13 && tid4 == 4 ? g_fdFlag : tid3 == 14 && tid4 == 1 ? g_fdDevil : job ? g_fdJob : -1;
     if (cap < 0) return r;
     // v6.7: the cap is for Gemini blues only. _BlessItem compares it with ALL blues on the item
     // (count byte data+0x58, entries data+0x60, 8 bytes: low dword option ID, high dword value), and those
@@ -150,14 +153,17 @@ static void FdLoadSettings(const char* ini, bool first)
     LONG on    = (LONG)GetPrivateProfileIntA("flag_devil", "enabled",   first ? 1 : g_fdOn, ini) != 0;
     LONG flag  = (LONG)GetPrivateProfileIntA("flag_devil", "flag_max",  first ? 4 : g_fdFlag, ini);
     LONG devil = (LONG)GetPrivateProfileIntA("flag_devil", "devil_max", first ? 4 : g_fdDevil, ini);
+    LONG jobm  = (LONG)GetPrivateProfileIntA("flag_devil", "job_max",   first ? 4 : g_fdJob, ini);
     LONG each  = (LONG)GetPrivateProfileIntA("flag_devil", "log_each",  first ? 0 : g_fdLogEach, ini) != 0;
     if (flag < 0 || flag > 12)   { Log("Flag/Devil blues: ignored flag_max=%ld (allowed 0..12)", flag);   flag = g_fdFlag; }
     if (devil < 0 || devil > 12) { Log("Flag/Devil blues: ignored devil_max=%ld (allowed 0..12)", devil); devil = g_fdDevil; }
+    if (jobm < 0 || jobm > 12)   { Log("Flag/Devil blues: ignored job_max=%ld (allowed 0..12)", jobm);    jobm = g_fdJob; }
     InterlockedExchange(&g_fdOn, on);
     InterlockedExchange(&g_fdFlag, flag);
     InterlockedExchange(&g_fdDevil, devil);
+    InterlockedExchange(&g_fdJob, jobm);
     InterlockedExchange(&g_fdLogEach, each);
-    Log("Flag/Devil blues: enabled=%ld flag_max=%ld devil_max=%ld log_each=%ld", on, flag, devil, each);
+    Log("Flag/Devil blues: enabled=%ld flag_max=%ld devil_max=%ld job_max=%ld log_each=%ld", on, flag, devil, jobm, each);
 }
 
 static void InstallFlagDevil()
