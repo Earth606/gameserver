@@ -21,7 +21,9 @@ static const DWORD kFdMaxFn    = 0x0054AC60;
 static const DWORD kFdCalls[2] = { 0x005EF695, 0x005EFA59 };
 static volatile LONG g_fdOn = 1, g_fdFlag = 4, g_fdDevil = 4, g_fdJob = 4;
 static volatile LONG g_fdLogEach = 0;
-static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 602;   // MATTR_GEMINI_* in _RefMagicOpt
+static const DWORD kFdGeminiFirst = 595, kFdGeminiLast = 604;   // MATTR_GEMINI_* in _RefMagicOpt
+// v7.2: 603 MATTR_GEMINI_JOB_STR, 604 MATTR_GEMINI_JOB_INT (job suits only); they count in job_max like the other 8.
+static const DWORD kFdJobStr = 603, kFdJobInt = 604;
 
 static int __cdecl FdMax(BYTE* item, DWORD orig)
 {
@@ -84,9 +86,59 @@ static const DWORD kFdValueBack = kFdValueAt + 6;
 static volatile LONG g_fdRoll = 1;
 static volatile LONG g_fdMin[8] = { 1, 1, 1, 1, 100, 100, 1, 1 };
 
-static int __cdecl FdRollValue(DWORD id, int value)
+// v7.2: job suit stones. Max value by the suit's job level: _RefObjCommon ReqLevelType1..4 / ReqLevel1..4 are at
+// ref+0xB4 + i*8 (DWORD type, BYTE level; loader 0x85CE57, checker 0x85CEBD). Types 2/3/4 = trader/thief/hunter job
+// level. [flag_devil] job_tiers = "level:max,..." ascending: the first level >= the suit's job level wins.
+static volatile LONG g_fdTierN = 7;
+static LONG g_fdTierLv[16] = { 1, 3, 5, 7, 20, 40, 255 };
+static LONG g_fdTierMax[16] = { 2, 3, 4, 5, 6, 8, 10 };
+
+static int FdJobLevel(BYTE* item)   // -1 = not a job suit
+{
+    __try {
+        BYTE* data = item ? *(BYTE**)(item + 0x34) : nullptr;
+        BYTE* ref = data ? *(BYTE**)(data + 0x18) : nullptr;
+        if (!ref) return -1;
+        DWORD t = *(DWORD*)(ref + 0x80);
+        if (((t >> 4) & 0x3F) != 3 || ((t >> 10) & 0x3F) != 1 || ((t >> 16) & 0xFF) != 7) return -1;
+        int lv = 0;
+        for (int i = 0; i < 4; i++) {
+            LONG type = *(LONG*)(ref + 0xB4 + i * 8);
+            BYTE l = *(ref + 0xB8 + i * 8);
+            if (type >= 2 && type <= 4 && l > lv) lv = l;
+        }
+        return lv;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+static int FdJobTier(int lv)
+{
+    LONG n = g_fdTierN;
+    for (LONG i = 0; i < n; i++)
+        if (lv <= g_fdTierLv[i]) return (int)g_fdTierMax[i];
+    return n > 0 ? (int)g_fdTierMax[n - 1] : 10;
+}
+
+static int FdRollRange(LONG lo, int hi)
+{
+    if (lo < 1) lo = 1;
+    if (lo >= hi) return hi;
+    unsigned int r = 0;
+    if (rand_s(&r) != 0) r = GetTickCount();
+    return (int)(lo + r % (unsigned int)(hi - lo + 1));
+}
+
+static int __cdecl FdRollValue(DWORD id, int value, BYTE* item)
 {
     id &= 0xFFFF;
+    if (id == kFdJobStr || id == kFdJobInt) {
+        int lv = FdJobLevel(item);
+        if (lv < 0) return value;
+        int hi = FdJobTier(lv);
+        int v = g_fdRoll ? FdRollRange(1, hi) : hi;
+        if (g_fdLogEach) Log("Flag/Devil blues: job blue %u, suit job level %d -> rolled %d (range 1..%d)", id, lv, v, hi);
+        return v;
+    }
     if (!g_fdRoll || id < kFdGeminiFirst || id > kFdGeminiLast) return value;
     LONG lo = g_fdMin[id - kFdGeminiFirst];
     if (lo < 1) lo = 1;
@@ -103,11 +155,12 @@ __declspec(naked) static void FdValueHook()
     __asm {
         call eax                    // original: value of the new blue -> eax
         pushad
+        push esi                    // target item (_BlessItem keeps it in esi from 0x5EF7E4 on)
         push eax
         movzx ecx, word ptr [ebx]   // _RefMagicOpt ID
         push ecx
         call FdRollValue
-        add esp, 8
+        add esp, 12
         mov [esp + 0x1C], eax       // the eax that popad restores
         popad
         mov [esp + 0x14], eax       // original: mov [esp+0x14], eax
@@ -146,6 +199,28 @@ static void FdLoadSettings(const char* ini, bool first)
         LONG v[8]; int n = sscanf_s(mins, "%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
         if (n == 8) { for (int i = 0; i < 8; i++) InterlockedExchange(&g_fdMin[i], v[i] < 1 ? 1 : v[i]); }
         else Log("Flag/Devil blues: ignored roll_min=%s (want 8 numbers: STR,INT,HR,MDIA,HP,MP,DRUA,ER)", mins);
+    }
+    char tiers[256] = "";
+    GetPrivateProfileStringA("flag_devil", "job_tiers", "", tiers, sizeof(tiers), ini);
+    if (tiers[0]) {
+        LONG lv[16], mx[16]; int n = 0; bool ok = true; const char* q = tiers;
+        while (*q && n < 16) {
+            int used = 0;
+            if (sscanf_s(q, " %ld : %ld%n", &lv[n], &mx[n], &used) != 2 || mx[n] < 1 || (n && lv[n] <= lv[n - 1])) { ok = false; break; }
+            n++; q += used;
+            while (*q == ' ' || *q == ',') q++;
+        }
+        if (ok && n && !*q) {
+            InterlockedExchange(&g_fdTierN, 0);
+            for (int i = 0; i < n; i++) { g_fdTierLv[i] = lv[i]; g_fdTierMax[i] = mx[i]; }
+            InterlockedExchange(&g_fdTierN, n);
+        } else Log("Flag/Devil blues: ignored job_tiers=%s (want level:max,... with rising levels, max >= 1)", tiers);
+    }
+    {
+        char b[256] = ""; size_t o = 0;
+        for (LONG i = 0; i < g_fdTierN && o < sizeof(b) - 16; i++)
+            o += sprintf_s(b + o, sizeof(b) - o, "%s%ld:%ld", i ? "," : "", g_fdTierLv[i], g_fdTierMax[i]);
+        Log("Flag/Devil blues: job stone tiers (job level:max) %s", b);
     }
     Log("Flag/Devil blues: random=%ld roll_min=%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", roll, g_fdMin[0], g_fdMin[1], g_fdMin[2],
         g_fdMin[3], g_fdMin[4], g_fdMin[5], g_fdMin[6], g_fdMin[7]);
