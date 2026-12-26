@@ -1,5 +1,8 @@
 # Job EXP balance: level 40 = 600 paid trades (10 a day x 60 days) - 2026-12-24
 
+> v7.6: a missing `[job]` line now means 1 (original game), and with both at 1 nothing is hooked. Vanguard has its own switch
+> for this (`_SharedContentConfig` `DISABLE_JOB_EXP_MOBS`), so the DLL part is not needed.
+
 | Part | What it does |
 |---|---|
 | `1_job_exp_balance.sql` | New EXP for job levels 1-39 (total 855,371). Trader, hunter and thief: 1,426 EXP per sale (was 250), first 10 sales a day per character. Characters below level 40 keep level and %. |

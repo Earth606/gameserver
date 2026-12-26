@@ -28,6 +28,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 
 #include "forwards.h"
 
@@ -208,6 +209,7 @@ static void UniqueReload();                                    // UniqueNotice.c
 static void WheelLoadSettings(const char* ini, bool first);   // Wheel.cpp ([wheel] rates)
 static void FdLoadSettings(const char* ini, bool first);      // FlagDevilBlues.cpp ([flag_devil] limits)
 static void JobMobLoadSettings(const char* ini, bool first);  // JobMobExp.cpp ([job] monster_exp_*)
+static void CtfKeyLoadSettings(const char* ini, bool first);  // CtfKey.cpp ([ctf] key_radius=)
 
 // Reads dbghelp.ini. A missing key keeps the current value, so a half-saved file can't flip anything.
 // Returns false (and changes nothing) when the file can't be read.
@@ -242,6 +244,7 @@ static bool LoadSettings(bool first)
     WheelLoadSettings(g_ini, first);
     FdLoadSettings(g_ini, first);
     JobMobLoadSettings(g_ini, first);
+    CtfKeyLoadSettings(g_ini, first);
 
     Log("%s: enabled=%ld mall=%ld each=%ld conn=%s%s", first ? "Settings" : "Settings reloaded", enabled, mall, each,
         g_conn[0] ? (first ? "set" : (connChanged ? "changed" : "unchanged")) : "MISSING",
@@ -499,6 +502,7 @@ static bool InstallHook()
 #include "Wheel.cpp"
 #include "FlagDevilBlues.cpp"
 #include "JobMobExp.cpp"
+#include "CtfKey.cpp"
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 {
@@ -518,7 +522,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
             if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) { strcpy_s(g_ini, old); oldIni = true; }
         }
 
-        Log("GsSilk v7.4 loaded into %s", GetCommandLineA());
+        Log("GsSilk v7.6 loaded into %s", GetCommandLineA());
         Log("Settings file: %s%s", g_ini, oldIni ? "  (old name: rename it to dbghelp.ini)" : "");
         if (!LoadSettings(true)) { Log("NOT hooked: no dbghelp.ini next to the DLL"); return TRUE; }
         // The worker exists before the hook goes in. SQL is opened by the worker on the first
@@ -537,6 +541,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
         InstallWheel();                                            // Wheel of Fate / Fortune rates (Wheel.cpp)
         InstallFlagDevil();                                        // Flag/Devil blue limits for magic stones (FlagDevilBlues.cpp)
         InstallJobMobExp();                                        // no job EXP from monsters (JobMobExp.cpp)
+        InstallCtfKey();                                           // the CTF key only from close by (CtfKey.cpp)
     }
     return TRUE;
 }

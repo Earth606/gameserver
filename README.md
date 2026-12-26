@@ -1,7 +1,7 @@
 ﻿# GameServer DLL (dbghelp.dll proxy for SR_GameServer.exe)
 
 Loaded by SR_GameServer.exe as `dbghelp.dll` (calls forwarded to the system dbghelp, see `src/forwards.h`).
-Current version: **v6.5**.
+Current version: **v7.6**.
 
 | File | What it does |
 |---|---|
@@ -10,8 +10,10 @@ Current version: **v6.5**.
 | `src/UniqueNotice.cpp` | Unique spawn/kill notice filter from `SILKROAD_R_EVENTS.dbo._x_UniqueNoNotice` |
 | `src/UniqueZerk.cpp` | Uniques (rarity 3/8) give no zerk on the last hit, always on (docs/unique_zerk.md) |
 | `src/FlagDevilBlues.cpp` | Magic stones: max blues on Flags (13/4) and Devil attaches (13/3), `[flag_devil] flag_max= / devil_max=` (docs/flag_devil_blues.md) |
+| `src/CtfKey.cpp` | Capture the Flag: the key can only be taken from close by (`[ctf] key_radius=3`), docs/ctf_key.md |
+| `src/JobMobExp.cpp` | Job EXP from monsters off for hunters / thieves (`[job]`), off by default since v7.6, docs/job_exp_monsters.md |
 | `src/DungeonSight.cpp` | Listed dungeon regions see whole dof blocks like 0x8001 (`[dungeon_sight] regions=`, range `cell=`, docs/dungeon_sight.md) |
-| `test/` | hooktest / loadtest helpers, zerktest (zt.bat), sighttest (st.bat), old-ini fallback (fb.bat) |
+| `test/` | hooktest / loadtest helpers, zerktest (zt.bat), sighttest (st.bat), old-ini fallback (fb.bat), CTF key (ck.bat) |
 
 Build: `build.bat` (VS 2022 Build Tools, x86) -> `bin\dbghelp.dll`.
 Settings: `dbghelp.ini` next to the exe (read live; `release/dbghelp.ini` is a template, the real one holds the SQL connection).
@@ -27,7 +29,7 @@ More notes in `docs/`.
 
 ## Release
 
-`release/dbghelp.dll` = v6.5 (v6.4 + `[flag_devil]`: 4-blue limit for magic stones on Flags and Devils, see docs/flag_devil_blues.md), MD5 `0CEA8373E4E6E2B761D0EA5E420D00C5`.
+`release/dbghelp.dll` = v7.6, MD5 `91EF84D4AF97A32B59D11C0AF9B885B0` (CTF key; offline tests only, not yet confirmed in game).
 v6.4 added `[pity]`: Wheel of Fortune pity counter for 11-line chests by ItemDBID, see docs/wheel_rates.md.
 `release/dbghelp.ini` = the ONE settings file, every key with comments (set `conn=` to your read-only SQL login; the real one is never in this repo).
 Copy both next to SR_GameServer.exe (GS1-GS4), remove the old `GS_silk.ini`, and restart. v5.8 reads `dbghelp.ini`; without it, it falls back to an old `GS_silk.ini` and logs `(old name: rename it to dbghelp.ini)`.

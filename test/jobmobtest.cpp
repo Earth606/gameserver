@@ -28,7 +28,8 @@ static int Check(const char* what, const int want[5])
     printf("\n"); return bad;
 }
 
-int main()
+// jobmobtest.exe none = an ini without [job] (v7.6: original game, not hooked)
+int main(int argc, char**)
 {
     DWORD lo = (DWORD)g_image, hi = lo + sizeof(g_image);
     printf("array 0x%08lX-0x%08lX\n", lo, hi);
@@ -54,10 +55,16 @@ int main()
     DeleteFileA("jobmobtest\\GS_silk.log");
     static const int orig[5] = { 0, 1, 1, 0, 0 }, off[5] = { 0, 0, 0, 0, 0 }, hunter[5] = { 0, 1, 0, 0, 0 };
     int fails = Check("original game", orig);
-    WriteIni(ini, "");
+    WriteIni(ini, argc > 1 ? "" : "[job]\nmonster_exp_hunter=0\nmonster_exp_thief=0\n");
     HMODULE h = LoadLibraryA("jobmobtest\\dbghelp.dll");
     if (!h) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
-    fails += Check("no [job] section", off);
+    if (argc > 1) {
+        fails += Check("no [job] section", orig);
+        bool same = memcmp(before + (0x5BD000 - 0x481000), (void*)0x5BD000, 0x1000) == 0;
+        printf("code %s\n%s\n", same ? "unchanged" : "CHANGED", fails || !same ? "FAILED" : "ALL OK");
+        return fails || !same;
+    }
+    fails += Check("both 0 at start", off);
     Sleep(1500); WriteIni(ini, "[job]\nmonster_exp_hunter=1\nmonster_exp_thief=0\n"); Sleep(7000);
     fails += Check("hunter=1 thief=0", hunter);
     Sleep(1500); WriteIni(ini, "[job]\nmonster_exp_hunter=1\nmonster_exp_thief=1\n"); Sleep(7000);

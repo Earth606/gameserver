@@ -12,13 +12,16 @@
 // The DLL points that one call (only that) at JobMobHook: it answers 0 for a job that is switched off.
 // Normal EXP/SP, sales, quests and items are not changed, and the other callers of 0x810780 keep the original.
 //
-// dbghelp.ini: [job] monster_exp_hunter / monster_exp_thief: 0 = no job EXP from monsters (default), 1 = original game.
+// dbghelp.ini: [job] monster_exp_hunter / monster_exp_thief: 0 = no job EXP from monsters, 1 = original game.
+// v7.6: a missing line now means 1 (original), and with both 1 at GameServer start nothing is hooked at all.
+// Vanguard has its own switch for the same thing (_SharedContentConfig DISABLE_JOB_EXP_MOBS), so this is not needed.
 
 static const DWORD kJobMobCall = 0x005BD598;
 static const DWORD kJobMobFn   = 0x00810780;
 static const DWORD kJobTypeFn  = 0x00810760;     // thiscall(manager) -> al: job type, 0xFF without owner
 static const BYTE  kJobMobRest[4] = { 0x85, 0xC0, 0x74, 0x6F };   // test eax,eax / je 0x5BD610
-static volatile LONG g_jobMobHunter = 0, g_jobMobThief = 0;
+static volatile LONG g_jobMobHunter = 1, g_jobMobThief = 1;
+static bool g_jobMobHooked = false;
 
 // Called like 0x810780: thiscall without stack arguments, result in EAX.
 static int __fastcall JobMobHook(void* mgr, void*)
@@ -31,15 +34,17 @@ static int __fastcall JobMobHook(void* mgr, void*)
 
 static void JobMobLoadSettings(const char* ini, bool first)
 {
-    LONG h = (LONG)GetPrivateProfileIntA("job", "monster_exp_hunter", first ? 0 : g_jobMobHunter, ini) != 0;
-    LONG t = (LONG)GetPrivateProfileIntA("job", "monster_exp_thief",  first ? 0 : g_jobMobThief,  ini) != 0;
+    LONG h = (LONG)GetPrivateProfileIntA("job", "monster_exp_hunter", first ? 1 : g_jobMobHunter, ini) != 0;
+    LONG t = (LONG)GetPrivateProfileIntA("job", "monster_exp_thief",  first ? 1 : g_jobMobThief,  ini) != 0;
     InterlockedExchange(&g_jobMobHunter, h);
     InterlockedExchange(&g_jobMobThief, t);
-    Log("Job EXP from monsters: hunter=%ld thief=%ld (0 = none, 1 = original)", h, t);
+    Log("Job EXP from monsters: hunter=%ld thief=%ld (0 = none, 1 = original)%s", h, t,
+        !first && !g_jobMobHooked && !(h && t) ? " - needs a GameServer restart" : "");
 }
 
 static void InstallJobMobExp()
 {
+    if (g_jobMobHunter && g_jobMobThief) { Log("Job EXP from monsters: original game, not hooked"); return; }
     BYTE* p = (BYTE*)kJobMobCall;
     __try {
         DWORD to = kJobMobCall + 5 + *(DWORD*)(p + 1);
@@ -53,5 +58,6 @@ static void InstallJobMobExp()
     *(DWORD*)(p + 1) = (DWORD)&JobMobHook - (kJobMobCall + 5);
     VirtualProtect(p + 1, 4, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, 5);
+    g_jobMobHooked = true;
     Log("Job EXP from monsters: hooked (call at 0x%08X)", kJobMobCall);
 }

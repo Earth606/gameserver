@@ -43,7 +43,7 @@ int main()
     }
     printf("copied %d sections, base 0x%08lX; before load: %s\n", nt->FileHeader.NumberOfSections, base, State());
 
-    CreateDirectoryA("zerktest", nullptr);
+    CreateDirectoryA("fbtest", nullptr);
     CopyFileA("..\\bin\\dbghelp.dll", "fbtest\\dbghelp.dll", FALSE);
     char ini[MAX_PATH]; GetFullPathNameA("fbtest\\GS_silk.ini", MAX_PATH, ini, nullptr);
     DeleteFileA("fbtest\\GS_silk.log");
